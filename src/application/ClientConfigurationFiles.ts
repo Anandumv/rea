@@ -26,6 +26,11 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
+import {
+  isKiroAgentMarkdownPath,
+  isKiroAgentRegistrationPath,
+  readKiroAgentMarkdownServers,
+} from "./KiroClientLocation.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
 
@@ -164,6 +169,41 @@ export const readConfigurationText = async (
   }
 };
 
+const parseKiroAgentMarkdown = (
+  text: string,
+): ReturnType<typeof parseClientConfiguration> => {
+  const servers = readKiroAgentMarkdownServers(text);
+  if (!servers.ok) return err({ kind: "syntax", detail: servers.error });
+  if (servers.value === undefined)
+    return err({
+      kind: "shape",
+      detail: "Markdown agent does not define mcpServers.",
+    });
+  return parseClientConfiguration(
+    JSON.stringify({ mcpServers: servers.value }),
+    "json",
+  );
+};
+
+/** Parse a stored client file. A Kiro Markdown agent is not JSON. */
+export const parseStoredClientConfiguration = (
+  text: string,
+  format: ClientConfigurationFormat | undefined,
+  path: string,
+): ReturnType<typeof parseClientConfiguration> =>
+  isKiroAgentMarkdownPath(path)
+    ? parseKiroAgentMarkdown(text)
+    : parseClientConfiguration(text, format);
+
+const agentReplacement = (
+  clientName: string,
+  path: string,
+  document: ClientConfigurationDocument,
+): ClientConfigurationDocument =>
+  clientName === "kiro" && isKiroAgentRegistrationPath(path)
+    ? { ...document, replacesNamedServers: true }
+    : document;
+
 /** Read and parse one configuration at its source boundary. */
 export const readConfigurationFile = async (
   path: string,
@@ -176,7 +216,7 @@ export const readConfigurationFile = async (
   if (!source.ok) return source;
   const content = source.value;
   if (content === undefined) return ok(undefined);
-  const parsed = parseClientConfiguration(content, format);
+  const parsed = parseStoredClientConfiguration(content, format, path);
   return parsed.ok
     ? parsed
     : err({
@@ -282,9 +322,10 @@ const readUserConfigurationSources = async (
         : await readConfigurationFile(path, client.format, resources);
     if (!document.ok) return document;
     if (document.value === undefined) continue;
-    const failure = validate?.(path, document.value);
+    const layer = agentReplacement(client.name, path, document.value);
+    const failure = validate?.(path, layer);
     if (failure !== undefined) return err(failure);
-    documents.push({ ...document.value, sourcePath: path });
+    documents.push({ ...layer, sourcePath: path });
   }
   // The inline layer is read-only and can replace lower file values.
   if (client.inlineConfiguration !== undefined)
@@ -313,7 +354,16 @@ export const admitClientConfigurationCandidate = (
   });
   if (fragment !== undefined) return err(fragment);
   const effective = mergeClientConfigurationDocuments(
-    sources.map((source) => (source.sourcePath === path ? candidate : source)),
+    sources.map((source) =>
+      source.sourcePath === path
+        ? {
+            ...candidate,
+            ...(source.replacesNamedServers === true
+              ? { replacesNamedServers: true as const }
+              : {}),
+          }
+        : source,
+    ),
     platform,
   );
   const failure = configurationEnvironmentFailure(client, platform, {
@@ -536,6 +586,11 @@ export const mergeClientConfigurationDocuments = (
     for (const name of names) {
       const previous = servers[name];
       const next = effectiveClientServer(document, name);
+      // Kiro's agent mcpServers row replaces the same-named server completely.
+      if (document.replacesNamedServers === true) {
+        servers[name] = next;
+        continue;
+      }
       // Goose overlays each extension one field deep (`merge_nested_entries`),
       // replacing nested values such as `envs` whole.
       const goose = document.dialect === "goose";

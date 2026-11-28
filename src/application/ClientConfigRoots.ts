@@ -148,3 +148,33 @@ export const absoluteClientRoot = (
             : `${variable} has no drive, so the location ${client} reads depends on its current drive. Set ${variable} to a path with a drive letter or a UNC path before configuring ${client}.`,
       });
 };
+
+/**
+ * Kiro's global directory before symlink resolution (`P8o`): a trimmed absolute
+ * `KIRO_HOME` that is not the filesystem root, the home directory, or an
+ * ancestor of home. Kiro ignores every other value, including a relative path,
+ * and uses `~/.kiro`. "Ancestor" follows Kiro's byte-prefix test on the
+ * relative path, so a home whose relative path starts with `..` (including a
+ * directory named `..home`) is outside the candidate. A different Windows
+ * volume cannot contain home, so that absolute path is kept.
+ */
+export const lexicalKiroGlobalRoot = (
+  home: string,
+  kiroHome: string | undefined,
+  platform: NodeJS.Platform,
+): string => {
+  const pathApi = platform === "win32" ? win32 : posix;
+  const fallback = pathApi.join(pathApi.normalize(home), ".kiro");
+  const value = kiroHome?.trim() ?? "";
+  if (value === "" || !pathApi.isAbsolute(value)) return fallback;
+  const cleaned = pathApi.normalize(value);
+  const cleanedHome = pathApi.normalize(home);
+  if (pathApi.dirname(cleaned) === cleaned) return fallback;
+  const relative = pathApi.relative(cleaned, cleanedHome);
+  if (
+    !pathApi.isAbsolute(relative) &&
+    (relative === "" || !relative.startsWith(".."))
+  )
+    return fallback;
+  return cleaned;
+};

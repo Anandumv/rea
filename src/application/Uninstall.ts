@@ -29,7 +29,6 @@ import {
 import {
   clientConfigurationServersKey,
   clientConfigurationSyntaxName,
-  parseClientConfiguration,
   serializeClientConfiguration,
   clientServerPath,
   effectiveClientServer,
@@ -53,6 +52,7 @@ import { withinLexicalDirectory } from "../filesystem/cacheDirectory.js";
 import { ClientConfigurationPublication } from "./ClientConfigurationPublication.js";
 import {
   effectiveClientConfiguration,
+  parseStoredClientConfiguration,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationSource,
 } from "./ClientConfigurationFiles.js";
@@ -339,7 +339,11 @@ const hasOwnershipEvidence = async (
       if (typeof completed !== "string") continue;
       original = completed;
     }
-    const parsed = parseClientConfiguration(original, client.format);
+    const parsed = parseStoredClientConfiguration(
+      original,
+      client.format,
+      path,
+    );
     // Malformed shared data is retained and cannot prove ownership.
     if (!parsed.ok) continue;
     const removal = clientRegistrationRemoval(parsed.value, original, client);
@@ -1068,7 +1072,11 @@ const readClientConfiguration = async (
     configurationFailure,
   });
   if (typeof original !== "string") return original;
-  const parsed = parseClientConfiguration(original, format);
+  const parsed = parseStoredClientConfiguration(
+    original,
+    format,
+    transactionPath,
+  );
   if (parsed.ok)
     return {
       kind: "configuration",
@@ -1591,7 +1599,11 @@ const removeClient = async (
     try {
       const text = await fileSystem.readText(publication.path);
       await publication.assertCurrent(text);
-      const parsed = parseClientConfiguration(text, client.format);
+      const parsed = parseStoredClientConfiguration(
+        text,
+        client.format,
+        publication.path,
+      );
       if (parsed.ok) {
         const readback = parsed.value;
         if (

@@ -855,7 +855,7 @@ of these clients. Setup offers a client when its directory exists.
 | Client                  | `--client`     | User configuration                                                                                                              | Server table      |
 | ----------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
 | Cline VS Code extension | `cline_vscode` | `<VS Code user directory>/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`                                | `mcpServers`      |
-| Kiro                    | `kiro`         | `~/.kiro/settings/mcp.json`, shared by the IDE and CLI                                                                          | `mcpServers`      |
+| Kiro                    | `kiro`         | `~/.kiro/settings/mcp.json`, or `$KIRO_HOME/settings/mcp.json` when that path is accepted; shared by the IDE and CLI            | `mcpServers`      |
 | Mastra Code             | `mastracode`   | `~/.mastracode/mcp.json`                                                                                                        | `mcpServers`      |
 | Zed                     | `zed`          | `~/.config/zed/settings.json` on macOS, `%APPDATA%\Zed\settings.json` on Windows, `$XDG_CONFIG_HOME/zed/settings.json` on Linux | `context_servers` |
 | Amp                     | `amp`          | `~/.config/amp/settings.json`, or `settings.jsonc` when that is the only one                                                    | `amp.mcpServers`  |
@@ -868,7 +868,21 @@ setup offers each where that editor's Cline settings folder exists.
 `VSCODE_APPDATA` applies to all of them; `VSCODE_PORTABLE` only to VS Code.
 `rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server in a Kiro,
 Mastra Code, Zed or Amp project file overrides the user registration; doctor
-reports the user file. Mastra Code keeps enabled state outside `mcp.json`, and
+reports the user file.
+
+Kiro's global directory is `~/.kiro`. Set `KIRO_HOME` to an absolute path to
+move that whole directory, including `settings/mcp.json` and `agents/`. Kiro
+ignores a relative path, the filesystem root, the home directory, or an
+ancestor of home. Those values leave the global directory at `~/.kiro`. Kiro
+resolves symlinks in the longest existing prefix before that check, so a link
+to one of those directories is ignored; the directory REA opens is the cleaned
+path. An agent
+file in `<root>/agents/` or in `.kiro/agents/` under the working directory that
+defines `mcpServers.rea` replaces that server completely, and `disabled: true`
+there stops it. Setup, doctor, and uninstall then use that agent file as the
+registration. This does not walk the workspace `.kiro/settings/mcp.json`.
+
+Mastra Code keeps enabled state outside `mcp.json`, and
 Amp's managed settings and `amp.mcpPermissions` can block a server; doctor
 cannot observe either. When both Amp settings files exist, Amp does not
 document which it reads, so REA refuses to choose; merge them into one file.

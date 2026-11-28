@@ -3,6 +3,7 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
   readClientConfigurationFiles,
+  parseStoredClientConfiguration,
   inlineRegistrationEnvironment,
   inlineRegistrationOrigins,
   inlineRegistrationOverride,
@@ -201,10 +202,11 @@ const configureClientDocument = async (
     if (!isEnoentError(cause)) return { status: "failed", reason: "readback" };
   }
   const original = snapshot?.text;
-  const document = parseClientConfiguration(
+  const document = parseStoredClientConfiguration(
     original ??
       (format === "toml" || format === "grok" || format === "dsh" ? "" : "{}"),
     format,
+    client.configPath,
   );
   if (!document.ok) return { status: "failed", reason: "readback" };
   const writeDocument = clientConfigurationForWrite(
@@ -484,7 +486,11 @@ const persistClientConfiguration = async ({
     try {
       const text = await readRegularFileText(publication.path);
       await publication.assertCurrent(text);
-      const readback = parseClientConfiguration(text, format);
+      const readback = parseStoredClientConfiguration(
+        text,
+        format,
+        client.configPath,
+      );
       if (
         !readback.ok ||
         !registrationCurrent(readback.value, desired) ||
@@ -591,7 +597,11 @@ const readClientRefresh = async (
   const document =
     original === undefined
       ? undefined
-      : parseClientConfiguration(original, client.format);
+      : parseStoredClientConfiguration(
+          original,
+          client.format,
+          client.configPath,
+        );
   if (document?.ok === false)
     return err({
       kind: "malformed",
@@ -1003,7 +1013,11 @@ const inspectClientDocument = async (
     };
   }
   try {
-    const document = parseClientConfiguration(original, client.format);
+    const document = parseStoredClientConfiguration(
+      original,
+      client.format,
+      client.configPath,
+    );
     if (!document.ok)
       return {
         status: "invalid",

@@ -9,7 +9,6 @@ import {
   clientServerForEdit,
   legacyClientServerPath,
   effectiveClientServer,
-  parseClientConfiguration,
   serializeClientConfiguration,
   withClientServers,
   type ClientConfigurationDocument,
@@ -21,6 +20,7 @@ import {
   admitClientConfigurationCandidate,
   clientConfigurationForWrite,
   mergeClientConfigurationDocuments,
+  parseStoredClientConfiguration,
   readClientConfigurationFiles,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationFileError,
@@ -94,9 +94,10 @@ export const prepareRegistration = async (
         "An empty client configuration could not be serialized.",
       ),
     );
-  const target = parseClientConfiguration(
+  const target = parseStoredClientConfiguration(
     original ?? empty.value,
     client.format,
+    path,
   );
   if (!target.ok) return registrationDocumentFailure(client, target.error);
   const location = registrationLocation(client);
@@ -170,7 +171,11 @@ export const prepareRegistration = async (
           ),
         )
       : registrationDocumentFailure(client, serialized.error);
-  const candidate = parseClientConfiguration(serialized.value, client.format);
+  const candidate = parseStoredClientConfiguration(
+    serialized.value,
+    client.format,
+    path,
+  );
   if (!candidate.ok)
     return registrationDocumentFailure(client, candidate.error);
   const effective = admitClientConfigurationCandidate(
@@ -302,7 +307,11 @@ export const verifyEffectiveRegistration = async (
   targetText: string,
 ): Promise<Result<void, ConfigurationError>> => {
   const { client, launcher, platform } = prepared;
-  const parsed = parseClientConfiguration(targetText, client.format);
+  const parsed = parseStoredClientConfiguration(
+    targetText,
+    client.format,
+    prepared.path,
+  );
   if (!parsed.ok) return registrationDocumentFailure(client, parsed.error);
   const layers = await readClientConfigurationFiles(
     registrationLocation(client),

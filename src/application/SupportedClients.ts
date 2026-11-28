@@ -32,6 +32,7 @@ import type {
   McpRegistrationLocationContext,
 } from "./McpRegistrationLocations.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { kiroConfigPaths, kiroLocation } from "./KiroClientLocation.js";
 
 import {
   ompAgentDirectory,
@@ -1065,10 +1066,10 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
         { kind: "present", field: "url" },
       ],
     },
-    // The IDE, CLI and web clients share the user file.
+    // The IDE, CLI and web clients share the user file under KIRO_HOME or ~/.kiro.
     displayName: "Kiro",
-    configPath: [".kiro", "settings", "mcp.json"],
-    markerPath: [".kiro"],
+    location: kiroLocation,
+    configPaths: kiroConfigPaths,
     format: "json",
   }),
   defineClient({

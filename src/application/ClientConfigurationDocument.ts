@@ -41,6 +41,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import type { SetupClient } from "./SupportedClients.js";
+import { editKiroAgentFrontmatter } from "./KiroClientLocation.js";
 import {
   clientConfigurationRecordSchema,
   isEmptyClientConfigurationText,
@@ -89,6 +90,11 @@ export interface ClientConfigurationDocument {
    * still loads them, and a native entry with the same name takes precedence.
    */
   readonly legacyServers: Record<string, unknown>;
+  /**
+   * A same-named server in this layer replaces the lower row completely.
+   * Kiro agent `mcpServers` entries do that, including `disabled: true`.
+   */
+  readonly replacesNamedServers?: true;
 }
 
 /**
@@ -1053,6 +1059,14 @@ const editClientDocument = (
     return ok(text);
   }
   if (format === "dsh") return ok(serializeDshDocument(document));
+  // A Markdown Kiro agent keeps its prompt body. The JSON editor would replace
+  // the file with the mcpServers object alone.
+  if (
+    format === "json" &&
+    originalText !== undefined &&
+    originalText.startsWith("---")
+  )
+    return ok(editKiroAgentFrontmatter(originalText, document.mcpServers));
   // An empty original holds no comments or settings to preserve. Writing a
   // fresh document also keeps a lone BOM from shifting past the closing brace.
   if (
