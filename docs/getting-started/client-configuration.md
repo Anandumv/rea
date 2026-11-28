@@ -515,6 +515,19 @@ Setup and doctor follow Qwen Code's tilde and working-directory-relative home
 overrides. Qwen Code also discovers personal skills in `~/.agents/skills`,
 where setup installs the bundled workflow.
 
+Qwen then reads `<cwd>/.qwen/settings.json` when the working directory is
+not the home directory, and then the system settings file. Folder trust is
+not consulted. Qwen leaves it off by default, so the project file applies.
+The system file is `/etc/qwen-code/settings.json` on Linux,
+`/Library/Application Support/QwenCode/settings.json` on macOS, and
+`C:\ProgramData\qwen-code\settings.json` on Windows.
+`QWEN_CODE_SYSTEM_SETTINGS_PATH` selects another file; an empty value keeps
+the platform file. A later `mcpServers.rea` entry replaces the earlier one.
+`mcp.excluded` is combined across the user, project, and system files. `*`
+matches every server name and `?` matches one character; any other entry
+matches the name exactly. When an entry matches `rea`, doctor and setup
+report that Qwen disables REA. Setup still writes only the user file.
+
 If an existing direct-script registration fails with `env: node: No such file or
 directory`, refresh it through setup as described under [Launchers and PATH](#launchers-and-path).
 For an immediate Qwen-specific workaround, when Node is installed in

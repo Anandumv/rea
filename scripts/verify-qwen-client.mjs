@@ -93,12 +93,15 @@ await withVerifierCleanup(async () => {
       mkdir(account),
       mkdir(workspace),
     ]);
+    const systemSettings = join(lab, "system-settings.json");
+    await writeFile(systemSettings, "{}\n");
     const baseEnvironment = {
       PATH: process.env.PATH ?? "",
       HOME: account,
       USERPROFILE: account,
       QWEN_HOME: profile,
       QWEN_RUNTIME_DIR: runtime,
+      QWEN_CODE_SYSTEM_SETTINGS_PATH: systemSettings,
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
     try {

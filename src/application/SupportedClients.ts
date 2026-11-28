@@ -21,6 +21,7 @@ import {
 import { resolveWindowsClaudeDesktopLocation } from "./ClaudeDesktopConfigLocation.js";
 import { resolveClineCliSettingsPath } from "./ClineCliLocation.js";
 import type { JunieLocationSettings } from "./JunieClientSettings.js";
+import type { QwenPolicySettings } from "./QwenClientSettings.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   type MsixPackageView,
@@ -88,6 +89,8 @@ export interface SetupClient {
   };
   /** Inputs deciding whether Junie loads its default user MCP location. */
   readonly junieSettings?: JunieLocationSettings;
+  /** Read-only Qwen project and system settings; never setup write targets. */
+  readonly qwenSettings?: QwenPolicySettings;
   /** Unresolved path evidence only; consumers must not perform I/O on it. */
   readonly configPathError?: string;
   /** The access failure behind `configPathError`, when one was observed. */
@@ -262,6 +265,7 @@ export interface ClientDefinitionBase {
     context: ClientPathContext,
     location: ClientLocation,
   ) => JunieLocationSettings;
+  readonly qwenSettings?: (context: ClientPathContext) => QwenPolicySettings;
   /**
    * The write target and layers once present layers are observed.
    * `resolveSupportedClients` applies it; the synchronous row keeps the
@@ -366,6 +370,36 @@ const qwenCodeDirectory = ({ home, env }: ClientPathContext): string => {
         : override;
   return isAbsolute(expanded) ? expanded : resolve(expanded);
 };
+
+/**
+ * Qwen's system settings file. A non-empty `QWEN_CODE_SYSTEM_SETTINGS_PATH`
+ * is used as given, including a relative path. An empty value keeps the
+ * platform file.
+ */
+const qwenSystemSettingsPath = (
+  platform: NodeJS.Platform,
+  configured: string | undefined,
+): string => {
+  if (configured) return configured;
+  if (platform === "darwin")
+    return "/Library/Application Support/QwenCode/settings.json";
+  if (platform === "win32") return "C:\\ProgramData\\qwen-code\\settings.json";
+  return "/etc/qwen-code/settings.json";
+};
+
+const qwenPolicySettings = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): QwenPolicySettings => ({
+  systemPath: qwenSystemSettingsPath(
+    platform,
+    env.QWEN_CODE_SYSTEM_SETTINGS_PATH,
+  ),
+  workspaceDirectory: process.cwd(),
+  homeDirectory: home,
+  platform,
+});
 
 const grokDirectory = ({ home, env }: ClientPathContext): string =>
   env.GROK_HOME || join(home, ".grok");
@@ -742,6 +776,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
       ],
     },
     displayName: "Qwen Code",
+    qwenSettings: qwenPolicySettings,
     configPath: (context: ClientPathContext) =>
       join(qwenCodeDirectory(context), "settings.json"),
     markerPath: qwenCodeDirectory,
@@ -1384,6 +1419,9 @@ export const supportedClients = (
           : {
               junieSettings: definition.junieSettings(context, location.value),
             }),
+        ...(definition.qwenSettings === undefined
+          ? {}
+          : { qwenSettings: definition.qwenSettings(context) }),
         ...(definition.configPaths === undefined
           ? {}
           : {

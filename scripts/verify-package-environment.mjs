@@ -77,6 +77,7 @@ export async function verifyPackageEnvironment({
     ...process.env,
     ...homeEnvironment,
     QWEN_HOME: undefined,
+    QWEN_CODE_SYSTEM_SETTINGS_PATH: undefined,
     OPENCODE_CONFIG: undefined,
     OPENCODE_CONFIG_DIR: undefined,
     GEMINI_CLI_HOME: undefined,

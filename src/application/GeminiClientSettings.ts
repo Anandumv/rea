@@ -23,6 +23,7 @@ import {
 } from "./ClientConfigurationFiles.js";
 import type { SetupClient } from "./SupportedClients.js";
 import { readJunieLocationBlock } from "./JunieClientSettings.js";
+import { readQwenPolicyBlock } from "./QwenClientSettings.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 type SettingsSource = { path: string; document: ClientConfigurationDocument };
@@ -134,6 +135,14 @@ export const readClientPolicyBlock = async (
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
   if (client.junieSettings !== undefined)
     return readJunieLocationBlock(client.junieSettings, resources);
+  if (client.qwenSettings !== undefined)
+    return readQwenPolicyBlock(
+      client.configPath,
+      client.qwenSettings,
+      userDocument,
+      desiredRegistration,
+      resources,
+    );
   if (client.name !== "gemini_cli" || client.geminiSettings === undefined)
     return ok(undefined);
   const settings = client.geminiSettings;
