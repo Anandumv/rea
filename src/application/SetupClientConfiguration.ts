@@ -539,8 +539,8 @@ interface ClientRefresh {
   readonly desired: unknown;
   /** The layers the registration was read from. */
   readonly sources: readonly ClientConfigurationSource[];
-  /** The inline layer whose override is the refusal, when it is. */
-  readonly overrideOrigin?: ClientInlineConfiguration["origin"];
+  /** The read-only layer whose override is the refusal, when it is. */
+  readonly overrideOrigin?: string;
   /** Why setup refuses this write: write-target ownership, a client policy or an overriding inline layer. */
   readonly refusal: string | undefined;
 }
@@ -1119,7 +1119,7 @@ const inlineOverrideBlocker = (
 
 const inlineOverrideRemediation = (
   client: SetupClient,
-  origin: ClientInlineConfiguration["origin"],
+  origin: string,
 ): string =>
   `${origin} overrides REA's ${PRODUCT_IDENTITY.mcpServerKey} registration in ${client.configPath}, and REA does not edit it. Remove the ${PRODUCT_IDENTITY.mcpServerKey} server from ${origin} or make it match, then rerun setup.`;
 
@@ -1192,15 +1192,30 @@ const registrationOwnershipBlocker = (
     { client, document: parsed },
     platform,
   );
-  if (effective !== undefined && Object.hasOwn(effective.servers, name))
+  if (effective !== undefined && Object.hasOwn(effective.servers, name)) {
+    const higher = client.openCodeHigherPaths ?? [];
+    const winningHigher = [...sources]
+      .reverse()
+      .find(
+        (source) =>
+          source.sourcePath !== undefined &&
+          higher.includes(source.sourcePath) &&
+          (Object.hasOwn(source.servers, name) ||
+            Object.hasOwn(source.legacyServers, name)),
+      )?.sourcePath;
     entries.push({
       value: effective.servers[name],
-      // An inline layer is named by its origin; it has no path.
-      paths: [
-        ...(client.configPaths ?? [client.configPath]),
-        ...inlineRegistrationOrigins(client),
-      ],
+      // An inline layer is named by its origin; it has no path. A system or
+      // managed file that sets the row is the file OpenCode runs.
+      paths:
+        winningHigher === undefined
+          ? [
+              ...(client.configPaths ?? [client.configPath]),
+              ...inlineRegistrationOrigins(client),
+            ]
+          : [winningHigher],
     });
+  }
   const fragment = parsed.servers[name];
   // A layered policy fragment inherits its launcher. Classify the effective
   // launcher above, but also admit any explicit command this write replaces.

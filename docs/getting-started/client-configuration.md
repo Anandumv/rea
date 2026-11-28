@@ -1220,8 +1220,18 @@ both load. If the configuration already uses OpenCode V2's native
 `mcp.rea` entry from REA. Setup honors `OPENCODE_CONFIG_DIR` and
 `OPENCODE_CONFIG`, preferring the later-loaded JSONC file when both JSON and
 JSONC exist. The ordinary XDG global configuration still participates when a
-custom directory is selected. OpenCode V2 discovers project configuration
-from the filesystem root to the current working directory. It loads
+custom directory is selected. OpenCode then loads a system directory that
+overrides those files: `/etc/opencode` on Linux, `/Library/Application
+Support/opencode` on macOS, and `%ProgramData%\opencode` on Windows. In that
+directory `opencode.json` overrides `opencode.jsonc`. On macOS, managed
+preferences for `ai.opencode.managed` override the system directory. A
+user-specific profile at `/Library/Managed
+Preferences/<user>/ai.opencode.managed.plist` replaces the machine-wide
+`/Library/Managed Preferences/ai.opencode.managed.plist`. When one of these
+layers defines `rea`, doctor reports that file as the registration OpenCode
+runs, and setup and uninstall leave the file unchanged. OpenCode V2 discovers
+project configuration from the filesystem root to the current working
+directory. It loads
 `opencode.json` and `opencode.jsonc` across those directories first, then the
 files in their `.opencode` directories. When a loaded file uses the native
 `mcp.servers` table, REA applies V2's whole-row replacement rule. If the files

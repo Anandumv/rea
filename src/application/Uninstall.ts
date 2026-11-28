@@ -54,6 +54,7 @@ import { ClientConfigurationPublication } from "./ClientConfigurationPublication
 import {
   effectiveClientConfiguration,
   readEffectiveClientRegistrationConfiguration,
+  readOpenCodeLayer,
   type ClientConfigurationSource,
 } from "./ClientConfigurationFiles.js";
 import {
@@ -819,6 +820,21 @@ export const systemUninstallHost = (
               legacyServers,
               sourcePath: configPath,
             });
+          }
+          // System and managed files are not writable. They stay in effect
+          // after the user and project rows are removed.
+          for (const configPath of client.openCodeHigherPaths ?? []) {
+            const layer = await readOpenCodeLayer(
+              configPath,
+              client.format,
+              resources,
+            );
+            if (!layer.ok)
+              return item(client.name, "failed", layer.error.detail);
+            if (layer.value === undefined) continue;
+            const source = { ...layer.value, sourcePath: configPath };
+            originalLayers.push(source);
+            remainingLayers.push(source);
           }
           // REA never edits the inline layer, so it survives removal.
           const inline = client.inlineConfiguration;

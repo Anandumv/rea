@@ -22,6 +22,7 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import { mergeEnvironmentOverrides } from "../process/snapshotEnvironment.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { parseXmlPropertyList } from "../domain/propertyListKeys.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
@@ -104,6 +105,7 @@ type ClientConfigurationLocation = Pick<
   | "configPathError"
   | "readOnlyLowerLayers"
   | "inlineConfiguration"
+  | "openCodeHigherPaths"
 > & { readonly format?: ClientConfigurationFormat };
 
 interface ClientConfigurationReadOptions {
@@ -162,6 +164,66 @@ export const readConfigurationText = async (
         : {}),
     });
   }
+};
+
+const OPENCODE_MANAGED_PLIST_META = new Set([
+  "PayloadDisplayName",
+  "PayloadIdentifier",
+  "PayloadType",
+  "PayloadUUID",
+  "PayloadVersion",
+  "_manualProfile",
+]);
+
+/** Read one OpenCode layer. Managed preferences are a plist, not JSON. */
+export const readOpenCodeLayer = async (
+  path: string,
+  format: ClientConfigurationFormat | undefined,
+  resources?: ArtifactResourceScope,
+): Promise<
+  Result<ClientConfigurationDocument | undefined, ClientConfigurationFileError>
+> => {
+  if (!path.endsWith(".plist"))
+    return readConfigurationFile(path, format, resources);
+  const text = await readConfigurationText(path, resources);
+  if (!text.ok) return text;
+  if (text.value === undefined) return ok(undefined);
+  let parsed: unknown;
+  try {
+    parsed = parseXmlPropertyList(text.value).value;
+  } catch (cause: unknown) {
+    return err({
+      kind: "malformed",
+      path,
+      detail: `OpenCode managed preferences ${path} could not be read: ${errorMessage(cause)}`,
+    });
+  }
+  if (!isRecord(parsed))
+    return err({
+      kind: "malformed",
+      path,
+      detail: `OpenCode managed preferences ${path} are not a configuration dictionary.`,
+    });
+  const config = { ...parsed };
+  for (const key of OPENCODE_MANAGED_PLIST_META) delete config[key];
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(config);
+  } catch (cause: unknown) {
+    return err({
+      kind: "malformed",
+      path,
+      detail: `OpenCode managed preferences ${path} could not be read: ${errorMessage(cause)}`,
+    });
+  }
+  const document = parseClientConfiguration(serialized, format);
+  return document.ok
+    ? document
+    : err({
+        kind: "malformed",
+        path,
+        detail: `OpenCode managed preferences ${path} are malformed: ${document.error.detail}`,
+      });
 };
 
 /** Read and parse one configuration at its source boundary. */
@@ -280,6 +342,14 @@ const readUserConfigurationSources = async (
       path === client.configPath && targetDocument !== undefined
         ? ok(targetDocument)
         : await readConfigurationFile(path, client.format, resources);
+    if (!document.ok) return document;
+    if (document.value === undefined) continue;
+    const failure = validate?.(path, document.value);
+    if (failure !== undefined) return err(failure);
+    documents.push({ ...document.value, sourcePath: path });
+  }
+  for (const path of client.openCodeHigherPaths ?? []) {
+    const document = await readOpenCodeLayer(path, client.format, resources);
     if (!document.ok) return document;
     if (document.value === undefined) continue;
     const failure = validate?.(path, document.value);
@@ -421,22 +491,32 @@ export const inlineRegistrationOrigins = (
  * `desired` into the write target, which setup cannot edit around.
  */
 export const inlineRegistrationOverride = (
-  client: Pick<SetupClient, "configPath" | "configPaths">,
+  client: Pick<
+    SetupClient,
+    "configPath" | "configPaths" | "openCodeHigherPaths"
+  >,
   sources: readonly ClientConfigurationSource[],
   desired: unknown,
   platform: NodeJS.Platform,
-): ClientInlineConfiguration["origin"] | undefined => {
+): string | undefined => {
   const name = PRODUCT_IDENTITY.mcpServerKey;
-  const inline = sources.filter(
-    ({ inlineOrigin }) => inlineOrigin !== undefined,
+  const higher = new Set(client.openCodeHigherPaths ?? []);
+  const overrides = sources.filter(
+    (source) =>
+      source.inlineOrigin !== undefined ||
+      (source.sourcePath !== undefined && higher.has(source.sourcePath)),
   );
-  const declaring = inline.find(
+  const declaring = overrides.findLast(
     (layer) =>
       Object.hasOwn(layer.servers, name) ||
       Object.hasOwn(layer.legacyServers, name),
   );
-  if (declaring?.inlineOrigin === undefined) return undefined;
-  const files = sources.filter(({ sourcePath }) => sourcePath !== undefined);
+  const label = declaring?.inlineOrigin ?? declaring?.sourcePath;
+  if (declaring === undefined || label === undefined) return undefined;
+  const files = sources.filter(
+    (source) =>
+      source.sourcePath !== undefined && !higher.has(source.sourcePath),
+  );
   const written = effectiveClientConfiguration(
     files,
     {
@@ -450,7 +530,7 @@ export const inlineRegistrationOverride = (
     platform,
   );
   const effective = mergeClientConfigurationDocuments(
-    [...(written === undefined ? [] : [written]), ...inline],
+    [...(written === undefined ? [] : [written]), ...overrides],
     platform,
   );
   const launched = (entry: unknown): unknown =>
@@ -460,7 +540,7 @@ export const inlineRegistrationOverride = (
     launched(effective?.servers[name]),
   )
     ? undefined
-    : declaring.inlineOrigin;
+    : label;
 };
 
 /**
@@ -747,6 +827,9 @@ export const readEffectiveClientRegistrationConfiguration = async (
 
   const user = await readUserConfigurationSources(client, resources);
   if (!user.ok) return user;
+  const higherPaths = new Set(client.openCodeHigherPaths ?? []);
+  const isHigherSource = (source: ClientConfigurationSource): boolean =>
+    source.sourcePath !== undefined && higherPaths.has(source.sourcePath);
   const userByPath = new Map(
     user.value.map((source) => [source.sourcePath, source]),
   );
@@ -754,7 +837,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     const source = userByPath.get(userPath);
     return source === undefined ? [] : [{ path, source }];
   });
-  const sources = [...user.value];
+  const sources = user.value.filter((source) => !isHigherSource(source));
   const projectSources = new Map<
     string,
     ProjectConfigurationSource | undefined
@@ -790,6 +873,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     if (source === undefined) continue;
     sources.push(source);
   }
+  sources.push(...user.value.filter(isHigherSource));
 
   const original = projectRegistration(sources, client.format, platform);
   if (!original.ok) return original;
@@ -875,14 +959,34 @@ export const readEffectiveClientRegistrationConfiguration = async (
           Object.hasOwn(entry, key),
         ),
     ) ?? last;
+  const reportedPath = (source: ClientConfigurationSource): string =>
+    source.sourcePath ?? client.configPath;
+  const configPath = reportedPath(last.source);
+  const launcherConfigPath = reportedPath(launcher.source);
+  const activationConfigPath = reportedPath(activation.source);
+  // A system or managed file is neither the user row nor a project row.
+  const reportedScope = (
+    path: string,
+    scope: ClientRegistrationScope | undefined,
+  ): ClientRegistrationScope | undefined =>
+    higherPaths.has(path) ? undefined : (scope ?? "user");
+  const scope = reportedScope(configPath, last.source.scope);
+  const launcherScope = reportedScope(
+    launcherConfigPath,
+    launcher.source.scope,
+  );
+  const activationScope = reportedScope(
+    activationConfigPath,
+    activation.source.scope,
+  );
   return ok({
     document,
-    configPath: last.source.sourcePath ?? client.configPath,
-    scope: last.source.scope ?? "user",
-    launcherScope: launcher.source.scope ?? "user",
-    launcherConfigPath: launcher.source.sourcePath ?? client.configPath,
-    activationScope: activation.source.scope ?? "user",
-    activationConfigPath: activation.source.sourcePath ?? client.configPath,
+    configPath,
+    ...(scope === undefined ? {} : { scope }),
+    ...(launcherScope === undefined ? {} : { launcherScope }),
+    launcherConfigPath,
+    ...(activationScope === undefined ? {} : { activationScope }),
+    activationConfigPath,
     ...projectFacts,
   });
 };
@@ -965,13 +1069,19 @@ const readEffectiveUserConfiguration = async (
     nativeSources.value,
     platform,
   );
+  const declarations = activeDeclarations(
+    serverDeclarations(nativeSources.value),
+    clientServerRowsReplace(nativeDocument?.dialect),
+  );
+  const winning = declarations.at(-1)?.source.sourcePath;
+  const higher = client.openCodeHigherPaths ?? [];
   const native = {
     document: nativeDocument,
-    configPath: client.configPath,
-    declarations: activeDeclarations(
-      serverDeclarations(nativeSources.value),
-      clientServerRowsReplace(nativeDocument?.dialect),
-    ),
+    configPath:
+      winning !== undefined && higher.includes(winning)
+        ? winning
+        : client.configPath,
+    declarations,
   };
   const fallbackPath =
     client.format === "zcode" ? client.zcodeFallbackPath : undefined;

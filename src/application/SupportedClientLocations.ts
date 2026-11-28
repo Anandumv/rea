@@ -3,6 +3,7 @@ import type {
   ClientRegistrationConnectionProfile,
   NativeStdioIncompatibility,
 } from "./ClientRegistrationProfile.js";
+import { userInfo } from "node:os";
 import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lstatSync, statSync } from "node:fs";
@@ -203,6 +204,95 @@ export const openCodeConfigurationPaths = (
     ...openCodeUserOverridePaths(context),
   ];
   return paths;
+};
+
+const openCodePaths = (platform: NodeJS.Platform) =>
+  platform === "win32" ? win32 : posix;
+
+/**
+ * OpenCode's system directory. It overrides user and project files.
+ * A caller supplies `override` only to isolate the host directory.
+ */
+export const openCodeSystemDirectory = (
+  platform: NodeJS.Platform,
+  env: ClientPathContext["env"],
+  override?: string,
+): string => {
+  if (override !== undefined && override !== "") return override;
+  if (platform === "darwin") return "/Library/Application Support/opencode";
+  if (platform === "win32") {
+    const root = env.ProgramData || env.PROGRAMDATA || "C:\\ProgramData";
+    return win32.join(root, "opencode");
+  }
+  return "/etc/opencode";
+};
+
+/** System files in increasing precedence: OpenCode loads JSONC, then JSON. */
+export const openCodeSystemConfigurationPaths = (
+  directory: string,
+  platform: NodeJS.Platform,
+): readonly string[] => {
+  const paths = openCodePaths(platform);
+  return [
+    paths.join(directory, "opencode.jsonc"),
+    paths.join(directory, "opencode.json"),
+  ];
+};
+
+const OPENCODE_MANAGED_PLIST = "ai.opencode.managed.plist";
+
+/**
+ * macOS managed-preference candidates. The user-specific profile is first
+ * because OpenCode uses that file instead of the machine-wide one.
+ */
+export const openCodeManagedPreferenceCandidates = (
+  platform: NodeJS.Platform,
+  username: string,
+  root = "/Library/Managed Preferences",
+): readonly string[] =>
+  platform === "darwin"
+    ? [
+        posix.join(root, username, OPENCODE_MANAGED_PLIST),
+        posix.join(root, OPENCODE_MANAGED_PLIST),
+      ]
+    : [];
+
+/** The first managed plist OpenCode would read, if one is present. */
+export const openCodeManagedPreferencePath = (
+  context: ClientPathContext,
+  username?: string,
+): string | undefined => {
+  if (context.platform !== "darwin") return undefined;
+  const name = username ?? userInfo().username;
+  for (const path of openCodeManagedPreferenceCandidates(
+    context.platform,
+    name,
+    context.systemPaths?.openCodeManagedPreferencesDirectory,
+  )) {
+    try {
+      lstatSync(path);
+      return path;
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause)) return path;
+    }
+  }
+  return undefined;
+};
+
+/** System files, then the selected managed plist. These layers are not writable. */
+export const openCodeHigherConfigurationPaths = (
+  context: ClientPathContext,
+): readonly string[] => {
+  const directory = openCodeSystemDirectory(
+    context.platform,
+    context.env,
+    context.systemPaths?.openCodeSystemDirectory,
+  );
+  const managed = openCodeManagedPreferencePath(context);
+  return [
+    ...openCodeSystemConfigurationPaths(directory, context.platform),
+    ...(managed === undefined ? [] : [managed]),
+  ];
 };
 
 export const existingOpenCodeConfigPath = (

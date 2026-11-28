@@ -42,6 +42,7 @@ import {
   opencodeDirectory,
   openCodeUserOverridePaths,
   openCodeConfigurationPaths,
+  openCodeHigherConfigurationPaths,
   existingOpenCodeConfigPath,
   geminiSettings,
   devinDirectory,
@@ -73,6 +74,11 @@ export interface SetupClient {
   readonly configPaths?: readonly string[];
   /** User-selected OpenCode files can also occur in the native project walk. */
   readonly openCodeUserOverridePaths?: readonly string[];
+  /**
+   * Read-only OpenCode layers loaded after user and project files. Setup does
+   * not edit them. When one defines `rea`, that file is the row OpenCode runs.
+   */
+  readonly openCodeHigherPaths?: readonly string[];
   /** Read-only configuration the client merges over every file layer. */
   readonly inlineConfiguration?: ClientInlineConfiguration;
   /** The selected Pi profile's persisted project-trust inputs. */
@@ -177,6 +183,10 @@ export interface ClientPathContext {
  */
 export interface ClientSystemPaths {
   readonly gooseSystemConfig?: string;
+  /** Isolates OpenCode's platform system directory from the host. */
+  readonly openCodeSystemDirectory?: string;
+  /** Isolates macOS managed preferences from `/Library/Managed Preferences`. */
+  readonly openCodeManagedPreferencesDirectory?: string;
 }
 
 /**
@@ -1244,17 +1254,22 @@ export const supportedClientDefinition = (
 export const clientEvidencePaths = (
   client: Pick<
     SetupClient,
-    "configPath" | "configPaths" | "markerPath" | "discoveryPaths"
+    | "configPath"
+    | "configPaths"
+    | "markerPath"
+    | "discoveryPaths"
+    | "openCodeHigherPaths"
   >,
 ): readonly string[] => [
   ...new Set(
-    (
-      client.discoveryPaths ?? [
+    [
+      ...(client.discoveryPaths ?? [
         client.configPath,
         ...(client.configPaths ?? []),
         client.markerPath,
-      ]
-    ).filter((path): path is string => path !== undefined && path.length > 0),
+      ]),
+      ...(client.openCodeHigherPaths ?? []),
+    ].filter((path): path is string => path !== undefined && path.length > 0),
   ),
 ];
 
@@ -1365,6 +1380,10 @@ export const supportedClients = (
         definition.format === "opencode"
           ? openCodeUserOverridePaths(context)
           : [];
+      const higherPaths =
+        definition.format === "opencode"
+          ? openCodeHigherConfigurationPaths(context)
+          : [];
       return {
         name: definition.name,
         registrationProfile: definition.registrationProfile,
@@ -1373,6 +1392,9 @@ export const supportedClients = (
         ...(userOverridePaths.length === 0
           ? {}
           : { openCodeUserOverridePaths: userOverridePaths }),
+        ...(higherPaths.length === 0
+          ? {}
+          : { openCodeHigherPaths: higherPaths }),
         ...(definition.geminiSettings === undefined
           ? {}
           : { geminiSettings: definition.geminiSettings(context) }),
