@@ -88,6 +88,11 @@ export interface SetupClient {
   };
   /** Inputs deciding whether Junie loads its default user MCP location. */
   readonly junieSettings?: JunieLocationSettings;
+  /**
+   * Set when `MASTRACODE_DISABLE_MCP` turns off every Mastra Code MCP source.
+   * The user file path stays available; Mastra does not load it.
+   */
+  readonly mastraSettings?: { readonly mcpDisabled: true };
   /** Unresolved path evidence only; consumers must not perform I/O on it. */
   readonly configPathError?: string;
   /** The access failure behind `configPathError`, when one was observed. */
@@ -262,6 +267,10 @@ export interface ClientDefinitionBase {
     context: ClientPathContext,
     location: ClientLocation,
   ) => JunieLocationSettings;
+  /** Mastra's MCP switch, from `MASTRACODE_DISABLE_MCP`. */
+  readonly mastraSettings?: (
+    context: ClientPathContext,
+  ) => { readonly mcpDisabled: true } | undefined;
   /**
    * The write target and layers once present layers are observed.
    * `resolveSupportedClients` applies it; the synchronous row keeps the
@@ -486,6 +495,13 @@ export const appDataRedirection = (
 ): MsixPackageView | undefined =>
   clients.find(({ msixPackage }) => msixPackage?.processView === "redirected")
     ?.msixPackage;
+
+/**
+ * Mastra's `isTruthyEnv`: only these values set `disableMcp`. Any other
+ * string, including `0` and `false`, leaves MCP loading on.
+ */
+const mastraDisablesEveryMcpSource = (value: string | undefined): boolean =>
+  ["1", "true", "yes", "on"].includes(value?.trim().toLowerCase() ?? "");
 
 const defineClient = <const Definition extends ClientDefinitionInput>(
   definition: Definition,
@@ -1082,6 +1098,10 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "Mastra Code",
     configPath: [".mastracode", "mcp.json"],
     markerPath: [".mastracode"],
+    mastraSettings: ({ env }) =>
+      mastraDisablesEveryMcpSource(env.MASTRACODE_DISABLE_MCP)
+        ? { mcpDisabled: true }
+        : undefined,
     format: "json",
   }),
   defineClient({
@@ -1365,6 +1385,7 @@ export const supportedClients = (
         definition.format === "opencode"
           ? openCodeUserOverridePaths(context)
           : [];
+      const mastraSettings = definition.mastraSettings?.(context);
       return {
         name: definition.name,
         registrationProfile: definition.registrationProfile,
@@ -1384,6 +1405,7 @@ export const supportedClients = (
           : {
               junieSettings: definition.junieSettings(context, location.value),
             }),
+        ...(mastraSettings === undefined ? {} : { mastraSettings }),
         ...(definition.configPaths === undefined
           ? {}
           : {

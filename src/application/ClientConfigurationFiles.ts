@@ -626,7 +626,9 @@ export const readEffectiveClientRegistrationConfiguration = async (
 > => {
   if (
     project === undefined ||
-    (client.format !== "opencode" && client.format !== "pi")
+    (client.format !== "opencode" &&
+      client.format !== "pi" &&
+      client.name !== "mastracode")
   )
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
@@ -791,7 +793,13 @@ export const readEffectiveClientRegistrationConfiguration = async (
     sources.push(source);
   }
 
-  const original = projectRegistration(sources, client.format, platform);
+  const replaceNamedServers = client.name === "mastracode";
+  const original = projectRegistration(
+    sources,
+    client.format,
+    platform,
+    replaceNamedServers,
+  );
   if (!original.ok) return original;
   const proposed =
     candidates.size === 0
@@ -807,6 +815,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
           }),
           client.format,
           platform,
+          replaceNamedServers,
         );
   if (!proposed.ok) return proposed;
   const { active, document } = proposed.value;
@@ -887,11 +896,36 @@ export const readEffectiveClientRegistrationConfiguration = async (
   });
 };
 
+/**
+ * Mastra replaces a same-named server with the higher file's whole entry.
+ * Servers named only in a lower file stay.
+ */
+const mergeNamedServerConfigurations = (
+  documents: readonly ClientConfigurationDocument[],
+): ClientConfigurationDocument | undefined => {
+  const last = documents.at(-1);
+  if (last === undefined) return undefined;
+  if (documents.length === 1) return last;
+  const servers: Record<string, unknown> = Object.create(null);
+  for (const document of documents) {
+    const names = new Set([
+      ...Object.keys(document.legacyServers),
+      ...Object.keys(document.servers),
+    ]);
+    for (const name of names) {
+      const next = effectiveClientServer(document, name);
+      if (next !== undefined) servers[name] = next;
+    }
+  }
+  return { ...last, servers, legacyServers: {} };
+};
+
 /** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
-  format: "opencode" | "pi",
+  format: SetupClient["format"],
   platform: NodeJS.Platform,
+  replaceNamedServers: boolean,
 ): Result<
   {
     readonly document: ClientConfigurationDocument | undefined;
@@ -912,8 +946,9 @@ const projectRegistration = (
       ? ok({ document: withPiOverride(sources, active), active })
       : override;
   }
-  const document =
-    format === "pi"
+  const document = replaceNamedServers
+    ? mergeNamedServerConfigurations(sources)
+    : format === "pi"
       ? replacedServerConfiguration(sources)
       : mergeClientConfigurationDocuments(sources, platform);
   return ok({

@@ -134,6 +134,10 @@ export const readClientPolicyBlock = async (
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
   if (client.junieSettings !== undefined)
     return readJunieLocationBlock(client.junieSettings, resources);
+  if (client.mastraSettings?.mcpDisabled === true)
+    return ok(
+      "Mastra Code's MCP is disabled by MASTRACODE_DISABLE_MCP, so Mastra Code starts no MCP servers.",
+    );
   if (client.name !== "gemini_cli" || client.geminiSettings === undefined)
     return ok(undefined);
   const settings = client.geminiSettings;

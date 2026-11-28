@@ -120,12 +120,19 @@ export const piProjectSettings = (
 
 /** Native cwd-relative candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "format">,
+  client: Pick<SetupClient, "format" | "name">,
   projectDirectory: string,
   platform: NodeJS.Platform,
 ): readonly string[] => {
   if (!isQualifiedCallerPath(projectDirectory, platform)) return [];
   const paths = platform === "win32" ? win32 : posix;
+  // Mastra loads the project root `.mcp.json`, then `.mastracode/mcp.json`.
+  // The user file is a lower layer and is not a project path.
+  if (client.name === "mastracode")
+    return [
+      paths.join(projectDirectory, ".mcp.json"),
+      paths.join(projectDirectory, ".mastracode", "mcp.json"),
+    ];
   if (client.format === "pi")
     return [paths.join(projectDirectory, ".pi", "mcp.json")];
   if (client.format !== "opencode") return [];
