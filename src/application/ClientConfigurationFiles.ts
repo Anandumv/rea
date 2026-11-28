@@ -615,6 +615,17 @@ export interface ProjectConfigurationReadOptions {
   }[];
 }
 
+/** OpenCode, Pi, and Devin load project files above the user file. */
+const readsProjectLayers = (client: SetupClient): boolean =>
+  client.format === "opencode" ||
+  client.format === "pi" ||
+  client.name === "devin";
+
+/** A higher Devin or Pi server row replaces the lower row's fields. */
+const projectServerRowsReplace = (
+  client: Pick<SetupClient, "format" | "name">,
+): boolean => client.format === "pi" || client.name === "devin";
+
 /** Read actual user layers, with a project view only when a directory is expressly supplied. */
 export const readEffectiveClientRegistrationConfiguration = async (
   client: SetupClient,
@@ -624,10 +635,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 ): Promise<
   Result<EffectiveClientRegistrationConfiguration, ClientConfigurationFileError>
 > => {
-  if (
-    project === undefined ||
-    (client.format !== "opencode" && client.format !== "pi")
-  )
+  if (project === undefined || !readsProjectLayers(client))
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
     return readEffectiveUserConfiguration(client, resources, platform);
@@ -791,7 +799,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     sources.push(source);
   }
 
-  const original = projectRegistration(sources, client.format, platform);
+  const original = projectRegistration(sources, client, platform);
   if (!original.ok) return original;
   const proposed =
     candidates.size === 0
@@ -805,7 +813,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
               ? source
               : { ...source, ...candidate };
           }),
-          client.format,
+          client,
           platform,
         );
   if (!proposed.ok) return proposed;
@@ -890,7 +898,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 /** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
-  format: "opencode" | "pi",
+  client: Pick<SetupClient, "format" | "name">,
   platform: NodeJS.Platform,
 ): Result<
   {
@@ -902,7 +910,7 @@ const projectRegistration = (
   const declarations = serverDeclarations(sources);
   const winning = declarations.at(-1);
   if (
-    format === "pi" &&
+    client.format === "pi" &&
     winning?.source.scope === "project" &&
     isPiPartialServerOverride(winning.entry)
   ) {
@@ -912,14 +920,14 @@ const projectRegistration = (
       ? ok({ document: withPiOverride(sources, active), active })
       : override;
   }
-  const document =
-    format === "pi"
-      ? replacedServerConfiguration(sources)
-      : mergeClientConfigurationDocuments(sources, platform);
+  const replaceRows = projectServerRowsReplace(client);
+  const document = replaceRows
+    ? replacedServerConfiguration(sources)
+    : mergeClientConfigurationDocuments(sources, platform);
   return ok({
     active: activeDeclarations(
       declarations,
-      format === "pi" || clientServerRowsReplace(document?.dialect),
+      replaceRows || clientServerRowsReplace(document?.dialect),
     ),
     document,
   });

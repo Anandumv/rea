@@ -118,14 +118,24 @@ export const piProjectSettings = (
   };
 };
 
-/** Native cwd-relative candidates in load order. This provides no write authority. */
+/**
+ * Native project candidates in increasing precedence. This provides no write
+ * authority. Devin reads `.devin/mcp_config.json`, then
+ * `.devin/mcp_config.local.json`; a same-named server in the later file
+ * replaces the earlier one, and either replaces the user file.
+ */
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "format">,
+  client: Pick<SetupClient, "format" | "name">,
   projectDirectory: string,
   platform: NodeJS.Platform,
 ): readonly string[] => {
   if (!isQualifiedCallerPath(projectDirectory, platform)) return [];
   const paths = platform === "win32" ? win32 : posix;
+  if (client.name === "devin")
+    return [
+      paths.join(projectDirectory, ".devin", "mcp_config.json"),
+      paths.join(projectDirectory, ".devin", "mcp_config.local.json"),
+    ];
   if (client.format === "pi")
     return [paths.join(projectDirectory, ".pi", "mcp.json")];
   if (client.format !== "opencode") return [];
