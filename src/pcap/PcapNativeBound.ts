@@ -69,6 +69,24 @@ export const attributePcapLimitedExit = (
 /** Capture CPU ceiling, in seconds. */
 const PCAP_CPU_SECONDS = 300;
 
+/**
+ * Capture summaries need an enforceable native memory bound. Readiness and
+ * execution share this refusal and apply it before resolving tshark or
+ * capinfos; no setting on this host changes the outcome.
+ */
+export const pcapUnsupportedCaptureHost = (
+  platform: string,
+  operation:
+    | "inspect_pcap_client"
+    | "inspect_pcap_capture" = "inspect_pcap_capture",
+): AnalysisCapabilityUnavailableError | undefined => {
+  if (pcapCaptureHostSupported(platform)) return undefined;
+  const reason = PCAP_CAPTURE_UNSUPPORTED_HOST_REASON;
+  return new AnalysisCapabilityUnavailableError("pcap", operation, reason, {
+    userMessage: reason,
+  });
+};
+
 /** Own native capture admission and the exact enforced resource profile. */
 export const preparePcapNativeBound = async (
   platform: NodeJS.Platform,
@@ -99,12 +117,8 @@ export const preparePcapNativeBound = async (
       ],
     };
   }
-  if (!pcapCaptureHostSupported(platform)) {
-    const reason = PCAP_CAPTURE_UNSUPPORTED_HOST_REASON;
-    throw new AnalysisCapabilityUnavailableError("pcap", operation, reason, {
-      userMessage: reason,
-    });
-  }
+  const unsupportedHost = pcapUnsupportedCaptureHost(platform, operation);
+  if (unsupportedHost !== undefined) throw unsupportedHost;
   const configured = environment[PRLIMIT_COMMAND_ENV] ?? "/usr/bin/prlimit";
   let probeFailure: AnalysisError | undefined;
   let capturedOutput: AnalysisCapturedOutput | undefined;

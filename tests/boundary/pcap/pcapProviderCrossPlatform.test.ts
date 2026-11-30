@@ -39,7 +39,11 @@ import * as regularFile from "../../../src/filesystem/RegularFile.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import type { PcapCommandLauncher } from "../../../src/pcap/PcapCommand.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
-import type { PcapRequest } from "../../../src/domain/pcap/pcapAnalysis.js";
+import {
+  PCAP_CAPTURE_HOST_REMEDIATION,
+  PCAP_CAPTURE_UNSUPPORTED_HOST_REASON,
+  type PcapRequest,
+} from "../../../src/domain/pcap/pcapAnalysis.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 
@@ -467,6 +471,9 @@ it.runIf(hasNativeBound)(
 
 it("reports a missing binary as a capability gap", async () => {
   const provider = new PcapProvider({
+    // Host support is a separate admission. This case is the tool gap on a
+    // host that can run capture summaries.
+    platform: "linux",
     environment: { REA_TSHARK_COMMAND: "/nonexistent/tshark" },
   });
   expect(await provider.inspectAvailability()).toMatchObject({
@@ -491,6 +498,85 @@ it("cancels before spawning anything", async () => {
     code: "cancelled",
   });
   expect(launcher).not.toHaveBeenCalled();
+});
+
+it.each(["readiness", "capture"] as const)(
+  "refuses %s on an injected unsupported host before resolving tshark",
+  async (entry) => {
+    let launches = 0;
+    const launcher: PcapCommandLauncher = async () => {
+      launches += 1;
+      throw new Error("An unsupported host must not launch tshark");
+    };
+    const refuse = async (
+      environment: Record<string, string>,
+    ): Promise<void> => {
+      const provider = new PcapProvider({
+        platform: "darwin",
+        environment,
+        launcher,
+      });
+      onTestFinished(() => provider.close());
+      if (entry === "readiness") {
+        const availability = await provider.inspectAvailability();
+        expect(availability).toMatchObject({
+          status: "unavailable",
+          code: "unsupported_host",
+          reason: PCAP_CAPTURE_UNSUPPORTED_HOST_REASON,
+          remediation: PCAP_CAPTURE_HOST_REMEDIATION,
+        });
+        return;
+      }
+      const result = await provider.execute({
+        operation: "inspect_pcap_capture",
+        input: { path: "/not-opened/capture.pcap" },
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      const projected = projectAnalysisError(result.error);
+      expect(projected).toMatchObject({
+        code: "capability_unavailable",
+        message: PCAP_CAPTURE_UNSUPPORTED_HOST_REASON,
+        remediation: { action: PCAP_CAPTURE_UNSUPPORTED_HOST_REASON },
+        details: {
+          provider_id: "pcap",
+          operation: "inspect_pcap_capture",
+          reason: PCAP_CAPTURE_UNSUPPORTED_HOST_REASON,
+        },
+      });
+      expect(projected.message).not.toMatch(
+        /REA_TSHARK_COMMAND|was not found/u,
+      );
+    };
+    // The reported failure: tshark is absent, so resolving it first suggests
+    // an installation this host can never use.
+    await refuse({ PATH: "" });
+    // Installing the binary does not make the host supported, and the refusal
+    // still happens before the tool is launched.
+    await refuse({
+      PATH: "",
+      REA_TSHARK_COMMAND: process.execPath,
+      REA_CAPINFOS_COMMAND: process.execPath,
+    });
+    expect(launches).toBe(0);
+  },
+);
+
+it("keeps the client version probe's missing-tool refusal on an unsupported host", async () => {
+  const provider = new PcapProvider({
+    platform: "darwin",
+    environment: { PATH: "" },
+  });
+  onTestFinished(() => provider.close());
+  const result = await provider.execute({
+    operation: "inspect_pcap_client",
+    input: {},
+  });
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(projectAnalysisError(result.error).message).toContain(
+    "tshark was not found",
+  );
 });
 
 it.runIf(!hasNativeBound)(
@@ -620,6 +706,9 @@ it.each(["availability", "execution"] as const)(
       if (!allowClose) throw new Error("controlled capinfos close denial");
     });
     const provider = new PcapProvider({
+      // Tool-admission cleanup is independent of the runner. An unsupported
+      // host refuses before either binary is opened.
+      platform: "linux",
       environment: {
         REA_TSHARK_COMMAND: missing,
         REA_CAPINFOS_COMMAND: capinfosStub,

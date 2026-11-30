@@ -17,9 +17,9 @@ import {
 import {
   pcapResultSchemas,
   PCAP_CAPTURE_HOST_REMEDIATION,
-  pcapCaptureHostSupported,
   type PcapRequest,
   type PcapOperation,
+  PCAP_PRODUCER_LIMITS,
 } from "../domain/pcap/pcapAnalysis.js";
 import {
   AnalysisCancelledError,
@@ -58,7 +58,6 @@ import {
   parseCapinfosOutput,
   prepareTsharkBaseOutput,
 } from "./PcapOutput.js";
-import { PCAP_PRODUCER_LIMITS } from "../domain/pcap/pcapAnalysis.js";
 import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
 import { resolveProducerLimits } from "../domain/producerResourceLimits.js";
 import {
@@ -72,7 +71,10 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { createPcapEvidence } from "../domain/pcap/pcapEvidence.js";
-import { preparePcapNativeBound } from "./PcapNativeBound.js";
+import {
+  pcapUnsupportedCaptureHost,
+  preparePcapNativeBound,
+} from "./PcapNativeBound.js";
 import { PcapSnapshot } from "./PcapSnapshot.js";
 import {
   readStableArtifact,
@@ -682,17 +684,17 @@ export class PcapProvider {
   private async inspectAvailabilityAdmitted(
     signal?: AbortSignal,
   ): Promise<ProviderAvailability> {
+    const unsupportedHost = pcapUnsupportedCaptureHost(this.platform);
+    if (unsupportedHost !== undefined)
+      return {
+        status: "unavailable",
+        code: "unsupported_host",
+        reason: unsupportedHost.reason,
+        remediation: PCAP_CAPTURE_HOST_REMEDIATION,
+        diagnostics: {},
+      };
     try {
       const { client } = await this.client("inspect_pcap_client", signal);
-      if (!pcapCaptureHostSupported(this.platform))
-        return {
-          status: "unavailable",
-          code: "unsupported_host",
-          reason:
-            "No enforceable native memory boundary is available for capture summaries on this host.",
-          remediation: PCAP_CAPTURE_HOST_REMEDIATION,
-          diagnostics: client,
-        };
       await this.prepareCaptureBound("inspect_pcap_client", signal);
       return {
         status: "available",
@@ -916,6 +918,13 @@ export class PcapProvider {
     let result: Result<AnalysisExecution, AnalysisError>;
     try {
       if (signal?.aborted) throw cancelledBy(request.operation, signal);
+      if (request.operation === "inspect_pcap_capture") {
+        const unsupportedHost = pcapUnsupportedCaptureHost(
+          this.platform,
+          request.operation,
+        );
+        if (unsupportedHost !== undefined) throw unsupportedHost;
+      }
       const { selection, client } = await this.client(
         request.operation,
         signal,

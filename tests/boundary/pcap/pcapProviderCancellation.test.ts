@@ -109,6 +109,9 @@ const fixture = async (
     };
   };
   const provider = new PcapProvider({
+    // The native bound is simulated for this file. Admit a supported host so
+    // capture cancellation is reached on runners that cannot enforce that bound.
+    platform: "linux",
     environment: {
       REA_TSHARK_COMMAND: tools.tshark,
       REA_CAPINFOS_COMMAND: tools.capinfos,
@@ -167,6 +170,9 @@ const probeCleanupFixture = async (rereadCloseFailure = false) => {
     });
   };
   const provider = new PcapProvider({
+    // The native bound is simulated for this file. Admit a supported host so
+    // capture cancellation is reached on runners that cannot enforce that bound.
+    platform: "linux",
     environment: {
       REA_TSHARK_COMMAND: tools.tshark,
       REA_CAPINFOS_COMMAND: tools.capinfos,

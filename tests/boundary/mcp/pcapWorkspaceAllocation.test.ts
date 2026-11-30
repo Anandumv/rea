@@ -43,6 +43,9 @@ const inspectWith = async (allocate: Allocate, path: string) => {
     vi.restoreAllMocks();
   });
   const provider = new PcapProvider({
+    // The native bound is simulated above. Admit a supported host so workspace
+    // allocation is reached on runners that cannot enforce that bound.
+    platform: "linux",
     environment: {
       REA_TSHARK_COMMAND: join(stubs, "tshark-stub.sh"),
       REA_CAPINFOS_COMMAND: join(stubs, "capinfos-stub.sh"),
