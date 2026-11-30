@@ -42,10 +42,13 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { AnalysisCleanupLease } from "../resources/index.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { unknownFridaScript } from "../domain/fridaInputErrors.js";
 import {
-  unknownFridaScript,
-  unknownFridaSession,
-} from "../domain/fridaInputErrors.js";
+  FRIDA_SESSION_TOOLS,
+  FRIDA_TARGET_DETACHED,
+  stoppedDebuggerSessionError,
+  unknownDebuggerSessionError,
+} from "../domain/debuggerSessionErrors.js";
 import {
   resolveFridaCapturePolicy,
   type FridaCapturePolicy,
@@ -660,19 +663,31 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
     operation: "load_frida_script" | "resume_frida_session",
   ): Result<ManagedSession, AnalysisError> {
     const managed = this.#sessions.get(sessionId);
+    // An id this server does not hold is unknown. A held session is open,
+    // retained for cleanup, or stopped because its target detached.
     if (managed === undefined)
-      return err(unknownFridaSession(operation, sessionId));
-    if (managed.cleanupStarted) {
-      const message = `Frida session ${sessionId} is retained for cleanup.`;
-      return err(
-        new AnalysisCapabilityUnavailableError("frida", operation, message, {
-          userMessage: message,
-          remediationAction: `Retry close_frida_session with session_id ${sessionId} to finish cleanup.`,
-        }),
-      );
+      return err(unknownDebuggerSessionError(FRIDA_SESSION_TOOLS, operation));
+    switch (fridaHeldPhase(managed)) {
+      case "cleanup": {
+        const message = `Frida session ${sessionId} is retained for cleanup.`;
+        return err(
+          new AnalysisCapabilityUnavailableError("frida", operation, message, {
+            userMessage: message,
+            remediationAction: `Retry close_frida_session with session_id ${sessionId} to finish cleanup.`,
+          }),
+        );
+      }
+      case "detached":
+        return err(
+          stoppedDebuggerSessionError(
+            FRIDA_SESSION_TOOLS,
+            operation,
+            FRIDA_TARGET_DETACHED,
+          ),
+        );
+      case "open":
+        return ok(managed);
     }
-    if (managed.detached) return err(unknownFridaSession(operation, sessionId));
-    return ok(managed);
   }
 
   unloadScript(
@@ -701,7 +716,9 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
     const managed = this.#sessions.get(sessionId);
     const entry = managed?.scripts.get(scriptId);
     if (managed === undefined)
-      return err(unknownFridaSession("unload_frida_script", sessionId));
+      return err(
+        unknownDebuggerSessionError(FRIDA_SESSION_TOOLS, "unload_frida_script"),
+      );
     if (entry === undefined)
       return err(unknownFridaScript("unload_frida_script", scriptId));
     const cleanupReason = await this.#releaseScript(managed, entry);
@@ -790,7 +807,9 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
   > {
     const managed = this.#sessions.get(sessionId);
     if (managed === undefined)
-      return err(unknownFridaSession("close_frida_session", sessionId));
+      return err(
+        unknownDebuggerSessionError(FRIDA_SESSION_TOOLS, "close_frida_session"),
+      );
     managed.cleanupStarted = true;
     const scriptFailures = new Map<string, string>();
     const cleanupFailures: string[] = [];
@@ -1280,6 +1299,19 @@ const remoteOptions = (remote: FridaRemoteConnection): RemoteDeviceOptions => ({
     ? {}
     : { keepaliveInterval: remote.keepaliveInterval }),
 });
+
+/**
+ * What a held Frida session can accept. `detached` means the target
+ * connection ended and the session is still retained, so it is stopped
+ * rather than unknown.
+ */
+const fridaHeldPhase = (
+  managed: ManagedSession,
+): "cleanup" | "detached" | "open" => {
+  if (managed.cleanupStarted) return "cleanup";
+  if (managed.detached) return "detached";
+  return "open";
+};
 
 // Attachment and target execution have independent native observations. A
 // successful target resume cannot reattach a detached instrumentation session.

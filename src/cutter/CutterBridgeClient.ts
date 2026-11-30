@@ -25,6 +25,10 @@ import {
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import {
+  CUTTER_SESSION_TOOLS,
+  unknownDebuggerSessionError,
+} from "../domain/debuggerSessionErrors.js";
+import {
   randomUUID,
   createHmac,
   randomBytes,
@@ -855,14 +859,7 @@ export class CutterBridgeClient {
       (candidate) => candidate.session_id === sessionId,
     );
     if (descriptor === undefined)
-      throw new AnalysisInputError("cutter_command", undefined, [
-        {
-          path: ["session_id"],
-          reason: "invalid_value",
-          message:
-            "Cutter bridge session is unavailable or stale; list sessions again and select an available session.",
-        },
-      ]);
+      throw unknownDebuggerSessionError(CUTTER_SESSION_TOOLS, "cutter_command");
     return descriptor;
   }
 

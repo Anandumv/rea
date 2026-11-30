@@ -407,6 +407,9 @@ The plugin publishes the SHA-256 of its own file on its session descriptor.
 Discovery reports each session's `bridge_source`: `packaged` when it matches
 REA's packaged `bridge/cutter/rea_bridge.py`, `modified` when it differs, and
 `unknown` when the plugin predates this field. `cutter_command` refuses a
+`session_id` that discovery does not list. That request matches the input
+contract; the remediation is to call `list_cutter_sessions` and select an
+available session. It also refuses a
 `modified` session before sending anything and names the packaged plugin to
 copy into Cutter's `plugins/python` directory. An `unknown` session still runs.
 For `modified` and `unknown` sessions, discovery also returns

@@ -1884,18 +1884,25 @@ it("names the unknown session or script ID it rejects", async () => {
   const sessionIssue = {
     path: ["session_id"],
     reason: "invalid_value",
-    message: `No open Frida session ${missing}; start one with start_frida_session.`,
+    message: "No Frida debug session has this session_id in this REA server.",
   };
   for (const result of [
     await manager.closeSession(missing),
     await manager.resumeSession(missing),
     await manager.loadScript(missing, { sourceKind: "inline", source: "" }),
     await manager.unloadScript(missing, missing),
-  ])
+  ]) {
     expect(result).toMatchObject({
       ok: false,
       error: { _tag: "AnalysisInputError", issues: [sessionIssue] },
     });
+    if (result.ok) continue;
+    const projected = projectAnalysisError(result.error);
+    expect(projected.recovery).toBeUndefined();
+    expect(projected.remediation.action).toContain("start_frida_session");
+    expect(projected.remediation.action).toContain("close_frida_session");
+    expect(projected.remediation.action).not.toContain("input schema");
+  }
   expect(
     await manager.unloadScript(started.value.sessionId, missing),
   ).toMatchObject({
@@ -1911,6 +1918,76 @@ it("names the unknown session or script ID it rejects", async () => {
     },
   });
   await manager.closeAll();
+});
+
+it("refuses work on a detached retained session instead of calling it unknown", async () => {
+  const { bindings, manager, started } = await startLocalAttachedSession();
+  if (!started.ok) throw started.error;
+  const id = started.value.sessionId;
+  const loaded = await manager.loadScript(id, {
+    sourceKind: "inline",
+    source: "send('ready');",
+  });
+  expect(loaded.ok).toBe(true);
+  bindings.device.session.markDetached();
+
+  expect(manager.status(id)?.state).toBe("detached");
+  expect(manager.status(id)?.scripts).toHaveLength(1);
+
+  for (const refused of [
+    await manager.loadScript(id, {
+      sourceKind: "inline",
+      source: "send('later');",
+    }),
+    await manager.resumeSession(id),
+  ]) {
+    expect(refused.ok).toBe(false);
+    if (refused.ok) continue;
+    expect(refused.error).not.toBeInstanceOf(AnalysisInputError);
+    const projected = projectAnalysisError(refused.error);
+    expect(projected.code).toBe("capability_unavailable");
+    expect(projected.recovery).toBeUndefined();
+    expect(projected.details).toMatchObject({
+      diagnostics: { session_stop: "target-detached" },
+    });
+    const action = projected.remediation.action;
+    expect(action.indexOf("frida_session_status")).toBeGreaterThanOrEqual(0);
+    expect(action.indexOf("frida_session_status")).toBeLessThan(
+      action.indexOf("close_frida_session"),
+    );
+    expect(action).not.toContain("No Frida debug session");
+  }
+
+  expect(manager.status(id)?.state).toBe("detached");
+  expect(manager.status(id)?.scripts).toHaveLength(1);
+  await manager.closeAll();
+});
+
+it("keeps a detached paused spawn retained so close can release it", async () => {
+  const bindings = new FakeDeviceManager();
+  const manager = new FridaInstrumentationManager({
+    deviceManager: bindings,
+  });
+  const started = await manager.startSession({
+    mode: "spawn",
+    deviceId: "local",
+    program: "/tmp/fixture",
+  });
+  if (!started.ok) throw started.error;
+  bindings.device.session.markDetached();
+
+  const resumed = await manager.resumeSession(started.value.sessionId);
+  expect(resumed.ok).toBe(false);
+  if (resumed.ok) return;
+  expect(projectAnalysisError(resumed.error).details).toMatchObject({
+    diagnostics: { session_stop: "target-detached" },
+  });
+  expect(bindings.device.resumed).toEqual([]);
+  expect(manager.status(started.value.sessionId)?.state).toBe("detached");
+
+  const closed = await manager.closeSession(started.value.sessionId);
+  expect(closed.ok).toBe(true);
+  expect(manager.status(started.value.sessionId)).toBeUndefined();
 });
 
 it.each([false, true])(

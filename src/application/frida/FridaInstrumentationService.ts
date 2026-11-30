@@ -27,7 +27,10 @@ import {
   type AnalysisViewRetention,
 } from "../analysisView/AnalysisViewRetention.js";
 import { fridaCaptureLimitations } from "../../domain/fridaCaptureLimits.js";
-import { unknownFridaSession } from "../../domain/fridaInputErrors.js";
+import {
+  FRIDA_SESSION_TOOLS,
+  unknownDebuggerSessionError,
+} from "../../domain/debuggerSessionErrors.js";
 import { FridaScriptLoadCancelledError } from "../../ports/frida/FridaInstrumentationPort.js";
 import type {
   FridaDeviceList,
@@ -283,7 +286,10 @@ export class FridaInstrumentationService {
     const status = this.#provider.status(input.value.session_id);
     if (status === undefined)
       return err(
-        unknownFridaSession("frida_session_status", input.value.session_id),
+        unknownDebuggerSessionError(
+          FRIDA_SESSION_TOOLS,
+          "frida_session_status",
+        ),
       );
     const evidence = fridaEvidence(
       "frida_session_status",

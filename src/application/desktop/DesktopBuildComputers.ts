@@ -21,6 +21,10 @@ import {
   AnalysisInputError,
   cancelledBy,
 } from "../../domain/analysisErrorCore.js";
+import {
+  BUILD_COMPUTER_TOOLS,
+  unknownDebuggerSessionError,
+} from "../../domain/debuggerSessionErrors.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
@@ -133,13 +137,6 @@ export interface BuildComputerSteps {
   readonly witness: DesktopBuildWitness;
   readonly turns: DesktopBuildTurns;
 }
-
-const unknownComputer = (operation: string) =>
-  new AnalysisInputError(operation, {
-    userMessage:
-      "No build computer has this id in this REA server; start one with start_build_computer.",
-    conformsToInputContract: true,
-  });
 
 const failure = (
   operation: string,
@@ -610,7 +607,7 @@ export class DesktopBuildComputers {
     const held = this.#computers.get(id);
     const computer = held?.computer;
     if (held === undefined || computer === undefined || held.closing)
-      return err(unknownComputer(ACT));
+      return err(unknownDebuggerSessionError(BUILD_COMPUTER_TOOLS, ACT));
     const call = driverCall(action, fields);
     if (!call.ok)
       return err(
@@ -732,7 +729,8 @@ export class DesktopBuildComputers {
     >
   > {
     const held = this.#computers.get(id);
-    if (held === undefined) return err(unknownComputer(CLOSE));
+    if (held === undefined)
+      return err(unknownDebuggerSessionError(BUILD_COMPUTER_TOOLS, CLOSE));
     held.closing = true;
     // Tear down only once the call it cancels has ended; the calls waiting are refused.
     const release = await held.turns.close(() => this.#retire(id));

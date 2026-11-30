@@ -133,7 +133,7 @@ describe("Cutter CLI commands", () => {
             // Projected from its contract, so the issue names the CLI key.
             path: ["sessionId"],
             message:
-              "Cutter bridge session is unavailable or stale; list sessions again and select an available session.",
+              "No Cutter bridge session has this session_id in this REA server.",
           },
         ],
       },
