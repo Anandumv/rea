@@ -101,6 +101,47 @@ describe("tool effects", () => {
     expect(annotationsFromEffects(effects).destructiveHint).toBe(true);
   });
 
+  it("covers every supported input and matches sibling tools with the same behavior", () => {
+    const audited = (name: string) => {
+      const contract = contractNamed(name);
+      if (contract === undefined) throw new Error(`${name} is unaudited`);
+      return contract;
+    };
+
+    // Push can replace an existing device file, install can replace an APK,
+    // and uninstall removes the package without data retention.
+    for (const name of [
+      "push_adb_file",
+      "install_adb_package",
+      "uninstall_adb_package",
+    ])
+      expect(audited(name).effects.mayDiscardData, name).toBe(true);
+
+    const stop = audited("stop_adb_app");
+    expect(stop.effects.idempotent).toBe(true);
+    expect(stop.annotations.idempotentHint).toBe(true);
+
+    const unload = audited("unload_frida_script");
+    const closeFrida = audited("close_frida_session");
+    expect(unload.effects.executesForeignCode).toBe(
+      closeFrida.effects.executesForeignCode,
+    );
+    expect(unload.effects.executesForeignCode).toBe(true);
+    expect(unload.annotations.destructiveHint).toBe(true);
+
+    const rizinStatus = audited("rizin_debug_session_status");
+    const gdbStatus = audited("gdb_session_status");
+    expect(rizinStatus.effects).toEqual(gdbStatus.effects);
+    expect(rizinStatus.annotations.readOnlyHint).toBe(true);
+    expect(gdbStatus.annotations.readOnlyHint).toBe(true);
+
+    const closeRizin = audited("close_rizin_debug_session");
+    const closeGdb = audited("close_gdb_session");
+    expect(closeRizin.effects).toEqual(closeGdb.effects);
+    expect(closeRizin.effects.idempotent).toBe(false);
+    expect(closeRizin.annotations.idempotentHint).toBe(false);
+  });
+
   it("publishes the advertised annotations derived from canonical effects", () => {
     for (const contract of TOOL_CONTRACTS)
       expect(contract.annotations, contract.name).toEqual(
