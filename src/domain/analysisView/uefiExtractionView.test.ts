@@ -50,6 +50,31 @@ const project = (report: unknown, view: unknown) => {
   return result.value;
 };
 
+it("carries one output budget into the summary", () => {
+  const report = {
+    ...extraction([]),
+    coverage: "partial",
+    output_limit: {
+      control_kind: "parameter",
+      parameter: "max_output_files",
+      effective_value: 2,
+      unit: "count",
+      minimum: 1,
+      maximum: 10_000,
+      default_value: 10_000,
+      applies_at: "next_call",
+      required_value: 6,
+    },
+  };
+  expect(project(report, { kind: "summary" })).toMatchObject({
+    summary: {
+      coverage: "partial",
+      gap_count: 0,
+      output_limit: { parameter: "max_output_files", required_value: 6 },
+    },
+  });
+});
+
 it("reads extraction Evidence saved before files recorded their FFS owner", () => {
   const report = extraction([file(0), file(1)]);
   expect(project(report, { kind: "summary" })).toMatchObject({

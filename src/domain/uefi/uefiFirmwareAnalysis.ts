@@ -4,7 +4,8 @@ import { isAbsolute } from "node:path";
 import type { JsonValue } from "../jsonValue.js";
 import { digestSchema } from "../digests.js";
 import { localPathStringSchema } from "../localPath.js";
-import { UEFI_FIRMWARE_LIMITS } from "./uefiLimits.js";
+import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
+import { UEFI_FIRMWARE_LIMITS, UEFI_OUTPUT_BUDGETS } from "./uefiLimits.js";
 
 const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const range = z.strictObject({ offset: bytes, length: bytes.positive() });
@@ -226,16 +227,16 @@ export const uefiInputSchemas = {
     max_output_bytes: z
       .number()
       .int()
-      .min(1)
-      .max(UEFI_FIRMWARE_LIMITS.maxOutputBytes)
-      .default(UEFI_FIRMWARE_LIMITS.defaultMaxOutputBytes)
+      .min(UEFI_OUTPUT_BUDGETS.max_output_bytes.minimum)
+      .max(UEFI_OUTPUT_BUDGETS.max_output_bytes.maximum)
+      .default(UEFI_OUTPUT_BUDGETS.max_output_bytes.default_value)
       .describe("Maximum total bytes of published files"),
     max_output_files: z
       .number()
       .int()
-      .min(1)
-      .max(UEFI_FIRMWARE_LIMITS.maxOutputFiles)
-      .default(UEFI_FIRMWARE_LIMITS.defaultMaxOutputFiles)
+      .min(UEFI_OUTPUT_BUDGETS.max_output_files.minimum)
+      .max(UEFI_OUTPUT_BUDGETS.max_output_files.maximum)
+      .default(UEFI_OUTPUT_BUDGETS.max_output_files.default_value)
       .describe("Maximum number of published files"),
     include_compressed: z
       .boolean()
@@ -538,20 +539,33 @@ export const uefiResultSchemas = {
     ),
     extraction_gaps: z.array(
       z.strictObject({
-        kind: z.enum([
-          "unsupported-compression",
-          "unknown-guid-handler",
-          "depth-limited",
-          "unparsed-region",
-          "size-truncated",
-          "pad-file",
-        ]),
+        kind: z
+          .enum([
+            "unsupported-compression",
+            "unknown-guid-handler",
+            "depth-limited",
+            "unparsed-region",
+            "caller-budget",
+            "format-ceiling",
+            "malformed-target",
+            "volume-limit",
+            "size-truncated",
+            "pad-file",
+          ])
+          .describe(
+            "caller-budget is max_files. volume-limit is max_volumes. format-ceiling is a fixed decoder or structural ceiling. malformed-target is a declared length the bytes do not hold. depth-limited names max_depth. size-truncated is retained so earlier evidence still parses.",
+          ),
         logical_path: z.string(),
         source_stream: sourceStream,
         range: range.nullable(),
         detail: z.string(),
       }),
     ),
+    output_limit: analysisParameterLimitSchema
+      .describe(
+        "The max_output_files or max_output_bytes budget that stopped publication. required_value is the measured file count or byte total when the walk measured it. Absent when every selected file was published.",
+      )
+      .exactOptional(),
     diagnostics: z.string(),
     published_bytes: bytes,
   }),

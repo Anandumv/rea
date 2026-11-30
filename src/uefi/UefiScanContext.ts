@@ -103,6 +103,12 @@ export type SectionBuilder = {
 
 export const hexOffset = (value: number): string => `0x${value.toString(16)}`;
 
+/** Name the fixed ceiling a decoder hit: the per-stream LZMA cap, or the aggregate decoded-byte cap. */
+const decodeCeilingDetail = (maxOutputBytes: number, message: string): string =>
+  maxOutputBytes >= UEFI_FIRMWARE_LIMITS.lzmaOutputBytes
+    ? `Fixed per-stream decode ceiling of ${String(UEFI_FIRMWARE_LIMITS.lzmaOutputBytes)} bytes. ${message}`
+    : `Fixed aggregate decoded-byte ceiling, with ${String(maxOutputBytes)} bytes remaining. ${message}`;
+
 /** Mutable state, record budgets, gap/integrity accounting, and decode lane for one UEFI scan. */
 export class UefiScanContext {
   readonly payloads = new Map<string, UefiPayload>();
@@ -227,12 +233,12 @@ export class UefiScanContext {
     if (length <= 0) return;
     if (!this.reserve()) {
       this.noteOmission(
-        "size-truncated",
+        "format-ceiling",
         region,
         logicalPath,
         absoluteStart,
         absoluteEnd,
-        `Structural record limit reached before classifying bytes under ${logicalPath}.`,
+        `Fixed structural record ceiling ${String(UEFI_FIRMWARE_LIMITS.scanRecords)} reached before classifying bytes under ${logicalPath}.`,
       );
       return;
     }
@@ -295,14 +301,14 @@ export class UefiScanContext {
         logicalPath,
         payload,
         "depth-limited",
-        `Decode depth limit reached under ${logicalPath}.`,
+        `max_depth ${String(this.limits.maxDepth)} reached before decoding ${logicalPath}.`,
       );
     if (maxOutputBytes <= 0)
       return this.noteCarrierGap(
         logicalPath,
         payload,
-        "size-truncated",
-        `Aggregate decoded output limit reached under ${logicalPath}.`,
+        "format-ceiling",
+        `Fixed aggregate decoded-byte ceiling of ${String(UEFI_FIRMWARE_LIMITS.decodedBytes)} bytes reached under ${logicalPath}.`,
       );
     if (payload.bytes.length === 0)
       return this.noteCarrierGap(
@@ -345,9 +351,14 @@ export class UefiScanContext {
         logicalPath,
         payload,
         decodedResult.reason === "output-limit"
-          ? "size-truncated"
+          ? "format-ceiling"
           : "unparsed-region",
-        `${format} decode failed at ${logicalPath}: ${decodedResult.message}`,
+        decodedResult.reason === "output-limit"
+          ? decodeCeilingDetail(
+              maxOutputBytes,
+              `${format} decode failed at ${logicalPath}: ${decodedResult.message}`,
+            )
+          : `${format} decode failed at ${logicalPath}: ${decodedResult.message}`,
       );
     }
     const outcome = decodedResult.outcome;
@@ -355,8 +366,11 @@ export class UefiScanContext {
       return this.noteCarrierGap(
         logicalPath,
         payload,
-        "size-truncated",
-        `Decoded output exceeded its byte limit at ${logicalPath}.`,
+        "format-ceiling",
+        decodeCeilingDetail(
+          maxOutputBytes,
+          `Decoded output exceeded its byte limit at ${logicalPath}.`,
+        ),
       );
     }
     if (outcome.consumedBytes < carrier.range.length) {

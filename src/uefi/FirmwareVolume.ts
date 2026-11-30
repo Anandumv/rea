@@ -275,7 +275,7 @@ export function parseFirmwareVolumeHeader(
 }
 
 interface FirmwareVolumeExtensionIssue {
-  readonly kind: "unparsed-region" | "size-truncated";
+  readonly kind: "unparsed-region" | "format-ceiling";
   readonly offset: number;
   readonly length: number;
   readonly detail: string;
@@ -305,10 +305,10 @@ export function* inspectFirmwareVolumeExtension(
     const available = entries.end - local;
     if (!reserve()) {
       yield {
-        kind: "size-truncated",
+        kind: "format-ceiling",
         offset,
         length: available,
-        detail: `Structural record limit reached at FV extension offset 0x${offset.toString(16)}.`,
+        detail: `Fixed structural record ceiling ${String(UEFI_FIRMWARE_LIMITS.scanRecords)} reached at FV extension offset 0x${offset.toString(16)}.`,
       };
       return;
     }

@@ -118,6 +118,11 @@ extraction. The equivalent CLI options are `--max-volumes`, `--max-files`, and
 `--max-depth`. Unparsed ranges
 within the selection appear in `extraction_gaps` and make extraction partial.
 The gap names the owning volume, file, or section and its source stream.
+`caller-budget` is `max_files`. `volume-limit` is `max_volumes`.
+`format-ceiling` is a fixed decoder or structural ceiling. `malformed-target`
+is a declared length the image does not hold. A `depth-limited` gap names
+`max_depth` and the effective depth. `size-truncated` remains accepted so
+evidence saved before these kinds still parses.
 
 Each published file records its owning FFS file in `ffs_file` (GUID, UI name,
 type and logical path), or null for bytes outside any mapped file. A whole
@@ -165,8 +170,10 @@ stream. Read `derivations` to trace each decoded stream back to its carrier.
 
 LZMA-custom, LZMAF86, and AMD-zlib can yield nested volumes or section chains.
 The LZMAF86 worker reverses the x86 branch filter before mapping decoded bytes.
-A decoder limit makes inspection partial and appears as a size gap in
-extraction. Only the declared or decoded output size meets that limit: as in
+A decoder limit makes inspection partial and appears in extraction as a
+`format-ceiling` gap. The per-stream LZMA ceiling is fixed at 64 MiB. The
+aggregate decoded-byte ceiling is fixed at 128 MiB. Only the declared or
+decoded output size meets that limit: as in
 EDK II's one-call decoder, an LZMA stream's dictionary sizes only the decoder
 window, which never exceeds the output, so a large dictionary on a small
 section decodes. LZMA properties follow the LZMA1 specification (lc 0-8, lp
@@ -205,7 +212,14 @@ The nesting depth defaults to 3 for firmware and 2 for NVAR. Decoding is limited
 An admitted operation has a 60-second deadline covering input, parsing,
 decoding, and staging. Owned cleanup can continue past the deadline. Extraction
 defaults to 10,000 files and 256 MiB of published file bytes in a fresh path
-with an existing parent. Review `coverage`, `limitations`, and
+with an existing parent. When `max_output_files` or `max_output_bytes` stops
+publication, the result carries one `output_limit`: the parameter, its
+effective value, and `required_value` when the walk measured the complete file
+count or byte total. Coverage is `partial`, and `limitations` name that
+parameter and the range for the next `extract_uefi_firmware` call. Unpublished
+files are not repeated as one gap each. An offset that inspection did not map
+is refused; call `inspect_uefi_firmware` and pass an offset from that map.
+Review `coverage`, `limitations`, `output_limit`, and
 `extraction_gaps` before relying on completeness.
 
 The separate `open_binary` flash admission path requires a signature in the

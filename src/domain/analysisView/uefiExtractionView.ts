@@ -106,6 +106,7 @@ export const uefiExtractionPageContextSchema = extraction
     coverage: true,
     published_bytes: true,
     diagnostics: true,
+    output_limit: true,
   })
   .extend({
     file_count: count,
@@ -151,6 +152,7 @@ const extractionIndex = (r: UefiExtractResult): ExtractionIndex => {
       coverage: r.coverage,
       published_bytes: r.published_bytes,
       diagnostics: r.diagnostics,
+      ...(r.output_limit === undefined ? {} : { output_limit: r.output_limit }),
       file_count: r.files.length,
       derivation_count: r.derivations.length,
       gap_count: r.extraction_gaps.length,

@@ -27,7 +27,12 @@ import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCle
 import { jsonValueSchema, ownedJsonValueSchema } from "../domain/jsonValue.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { Result } from "../domain/result.js";
-import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
+import {
+  UEFI_FIRMWARE_LIMITS,
+  uefiOutputBudgetLimit,
+  uefiOutputBudgetLimitation,
+  type UefiOutputBudget,
+} from "../domain/uefi/uefiLimits.js";
 import { Budget } from "../domain/budget.js";
 import {
   uefiResultSchemas,
@@ -154,10 +159,26 @@ const nvramLimitations = (
   return limitations;
 };
 
-const targetInputError = (message: string): AnalysisInputError =>
-  new AnalysisInputError("extract_uefi_firmware", { cause: undefined }, [
-    { path: ["target"], reason: "invalid_value", message },
-  ]);
+const unmappedTargetError = (
+  kind: string,
+  offset: number,
+): AnalysisInputError => {
+  const message = `No mapped ${kind} at ${hex(offset)} in the selected stream.`;
+  return new AnalysisInputError(
+    "extract_uefi_firmware",
+    {
+      conformsToInputContract: true,
+      userMessage: message,
+      remediationAction:
+        "Call inspect_uefi_firmware on this image and pass a volume, ffs-file, or section offset from that map to extract_uefi_firmware.",
+      related: {
+        parameters: ["target"],
+        operations: ["inspect_uefi_firmware"],
+      },
+    },
+    [{ path: ["target"], reason: "invalid_value", message }],
+  );
+};
 
 type ExtractInput = Extract<
   UefiRequest,
@@ -219,14 +240,24 @@ const selectTarget = (
           );
   const selected = records.filter(matches);
   const record = selected[0];
-  if (record === undefined) {
-    throw targetInputError(
-      `No mapped ${target.kind} at ${hex(target.offset)} in the selected stream.`,
-    );
-  }
+  if (record === undefined)
+    throw unmappedTargetError(target.kind, target.offset);
   if (selected.length > 1) {
-    throw targetInputError(
-      `The ${target.kind} offset ${hex(target.offset)} appears in multiple streams. Select one with source_stream: ${selected.map(({ source_stream }) => JSON.stringify(source_stream)).join(", ")}.`,
+    throw new AnalysisInputError(
+      "extract_uefi_firmware",
+      {
+        ambiguousSelector: {
+          field: ["target", "source_stream"],
+          candidates: selected.map(({ source_stream }) => source_stream),
+        },
+      },
+      [
+        {
+          path: ["target", "source_stream"],
+          reason: "invalid_value",
+          message: `The ${target.kind} offset ${hex(target.offset)} appears in multiple streams.`,
+        },
+      ],
     );
   }
   return record;
@@ -676,6 +707,10 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     const plan: UefiPublicationEntry[] = [];
     const emittedStreams = new Set<string>();
     let stagedBytes = 0;
+    let demandedFiles = 0;
+    let demandedBytes = 0;
+    let filesStopped = false;
+    let bytesStopped = false;
 
     const gap = (
       kind: UefiExtractResult["extraction_gaps"][number]["kind"],
@@ -707,19 +742,14 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     ): string | null => {
       checkpoint();
       if (payload.bytes.length === 0) return null;
-      if (
-        plan.length >= input.max_output_files ||
-        stagedBytes + payload.bytes.length > input.max_output_bytes
-      ) {
-        gap(
-          "size-truncated",
-          logicalPath,
-          payload.sourceStream,
-          payload.range,
-          `Output file or byte limit prevented publication of ${logicalPath}.`,
-        );
-        return null;
-      }
+      demandedFiles += 1;
+      demandedBytes += payload.bytes.length;
+      const fileBudgetStops = plan.length >= input.max_output_files;
+      const byteBudgetStops =
+        stagedBytes + payload.bytes.length > input.max_output_bytes;
+      if (fileBudgetStops) filesStopped = true;
+      else if (byteBudgetStops) bytesStopped = true;
+      if (fileBudgetStops || byteBudgetStops) return null;
       // Logical labels retain ':' and brackets. Output paths use portable
       // characters and distinguish repeated GUIDs by their observed file offset.
       const relativePath = `${logicalPath.replaceAll(":", "-").replaceAll("[", "-").replaceAll("]", "")}.${suffix}.bin`;
@@ -838,6 +868,23 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       );
     }
 
+    const stoppedBudget: UefiOutputBudget | undefined = filesStopped
+      ? "max_output_files"
+      : bytesStopped
+        ? "max_output_bytes"
+        : undefined;
+    const outputLimit =
+      stoppedBudget === undefined
+        ? undefined
+        : uefiOutputBudgetLimit(
+            stoppedBudget,
+            stoppedBudget === "max_output_files"
+              ? input.max_output_files
+              : input.max_output_bytes,
+            stoppedBudget === "max_output_files"
+              ? demandedFiles
+              : demandedBytes,
+          );
     const publication = await publishUefiFiles({
       outputDirectory: input.output_directory,
       operation: request.operation,
@@ -855,13 +902,20 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
             target_kind: input.target.kind,
           },
           output_directory: outputRoot,
-          coverage: gaps.some(({ kind }) => kind !== "pad-file")
-            ? "partial"
-            : "complete",
+          coverage:
+            outputLimit !== undefined ||
+            gaps.some(({ kind }) => kind !== "pad-file")
+              ? "partial"
+              : "complete",
           files,
           derivations,
           extraction_gaps: gaps,
-          diagnostics: `${scan.volumes.length} volumes mapped; ${derivations.length} stream derivation(s), ${gaps.length} gap(s); wrote ${files.length} file(s).`,
+          ...(outputLimit === undefined ? {} : { output_limit: outputLimit }),
+          diagnostics: `${scan.volumes.length} volumes mapped; ${derivations.length} stream derivation(s), ${gaps.length} gap(s); wrote ${files.length} file(s).${
+            outputLimit === undefined
+              ? ""
+              : ` Publication stopped at ${outputLimit.parameter} ${String(outputLimit.effective_value)}.`
+          }`,
           published_bytes: files.reduce((total, file) => total + file.size, 0),
         }),
     });
@@ -876,13 +930,16 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
       subject: { path: input.path, sha256: imageSha256, format: "file" },
       locations: [{ kind: "artifact-path", path: input.path }],
-      limitations:
-        input.target.kind === "whole-image"
+      limitations: [
+        ...(outputLimit === undefined
+          ? []
+          : [uefiOutputBudgetLimitation(outputLimit)]),
+        ...(input.target.kind === "whole-image"
           ? scan.limitations
           : gaps
               .filter(({ kind }) => kind !== "pad-file")
-              .slice(0, UEFI_FIRMWARE_LIMITS.limitationLines)
-              .map(({ detail }) => detail),
+              .map(({ detail }) => detail)),
+      ].slice(0, UEFI_FIRMWARE_LIMITS.limitationLines),
     });
   }
 

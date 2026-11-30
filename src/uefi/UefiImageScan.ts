@@ -95,7 +95,7 @@ const scanVolumesInRegion = async (
       parentLogicalPath,
       region.origin,
       regionEnd,
-      `Volume depth limit ${ctx.limits.maxDepth} reached under ${parentLogicalPath}.`,
+      `max_depth ${String(ctx.limits.maxDepth)} reached for a nested volume under ${parentLogicalPath}.`,
     );
     return { volumes: localRecords, status: "limited" };
   }
@@ -216,14 +216,14 @@ const scanVolumesInRegion = async (
     localRecords.push(volume);
   }
   if (volumeLimitFrom !== undefined || discovered.limit !== null) {
-    const detail =
-      discovered.limit === "structural-records"
-        ? `Structural record limit reached during volume scan under ${parentLogicalPath}.`
-        : discovered.limit === "candidates"
-          ? `Volume candidate limit reached under ${parentLogicalPath}.`
-          : `Firmware volume budget ${ctx.limits.maxVolumes} reached under ${parentLogicalPath}.`;
+    const fixedCeiling = discovered.limit !== null;
+    const detail = fixedCeiling
+      ? discovered.limit === "structural-records"
+        ? `Fixed structural record ceiling ${String(UEFI_FIRMWARE_LIMITS.scanRecords)} reached during volume scan under ${parentLogicalPath}.`
+        : `Fixed volume-candidate ceiling ${String(UEFI_FIRMWARE_LIMITS.scanRecords)} reached under ${parentLogicalPath}.`
+      : `max_volumes ${String(ctx.limits.maxVolumes)} reached under ${parentLogicalPath}.`;
     ctx.noteOmission(
-      "size-truncated",
+      fixedCeiling ? "format-ceiling" : "volume-limit",
       region,
       parentLogicalPath,
       volumeLimitFrom ?? mappedThrough,
@@ -280,14 +280,14 @@ const walkFiles = async (
     const at = absoluteOffset(fileArea, cursor);
     if (read.kind === "limited") {
       ctx.noteOmission(
-        "size-truncated",
+        ctx.structuralLimitReached ? "format-ceiling" : "caller-budget",
         fileArea,
         volume.logical_path,
         at,
         volumeEnd,
         ctx.structuralLimitReached
-          ? `Structural record limit reached during FFS walk in ${volume.logical_path}.`
-          : `FFS file budget ${ctx.limits.maxFiles} reached inside ${volume.logical_path}.`,
+          ? `Fixed structural record ceiling ${String(UEFI_FIRMWARE_LIMITS.scanRecords)} reached during FFS walk in ${volume.logical_path}.`
+          : `max_files ${String(ctx.limits.maxFiles)} reached inside ${volume.logical_path}.`,
       );
       return;
     }
@@ -334,7 +334,7 @@ const walkFiles = async (
       ctx.noteOmission(
         fileHeader.extentIssue === "unusable-header-state"
           ? "unparsed-region"
-          : "size-truncated",
+          : "malformed-target",
         fileArea,
         logicalPath,
         fileHeader.absoluteBase,
@@ -491,13 +491,13 @@ const walkSectionChain = async (
   if (walked.remainder !== null) {
     const limited = walked.remainder.kind === "limited";
     ctx.noteOmission(
-      limited ? "size-truncated" : "unparsed-region",
+      limited ? "format-ceiling" : "unparsed-region",
       region,
       parentLogicalPath,
       absoluteOffset(region, walked.remainder.start),
       absoluteOffset(region, region.end),
       limited
-        ? `Structural record limit reached during section walk under ${parentLogicalPath}.`
+        ? `Fixed structural record ceiling ${String(UEFI_FIRMWARE_LIMITS.scanRecords)} reached during section walk under ${parentLogicalPath}.`
         : `Section chain under ${parentLogicalPath} ends with incomplete framing.`,
     );
   }
@@ -548,7 +548,7 @@ const walkSectionChain = async (
     records.push(record);
     if (draft.truncated || draft.malformed) {
       ctx.noteOmission(
-        draft.truncated ? "size-truncated" : "unparsed-region",
+        draft.truncated ? "malformed-target" : "unparsed-region",
         region,
         logicalPath,
         draft.absoluteBase,
@@ -605,13 +605,13 @@ const walkSectionChain = async (
       else {
         const limited = name.kind === "limited";
         ctx.noteOmission(
-          limited ? "size-truncated" : "unparsed-region",
+          limited ? "format-ceiling" : "unparsed-region",
           region,
           logicalPath,
           limited ? payload.range.offset + UI_STRING_BYTES : draft.absoluteBase,
           draft.absoluteBase + draft.observedLength,
           limited
-            ? `UI name under ${logicalPath} exceeds the ${UI_STRING_BYTES}-byte display limit.`
+            ? `UI name under ${logicalPath} exceeds the fixed ${String(UI_STRING_BYTES)}-byte display ceiling.`
             : `UI section ${logicalPath} has no complete NUL-terminated UTF-16 name.`,
         );
       }
@@ -633,7 +633,7 @@ const walkSectionChain = async (
           logicalPath,
           payload.range.offset,
           payload.range.offset + payload.range.length,
-          `Section depth limit reached under ${logicalPath}.`,
+          `max_depth ${String(ctx.limits.maxDepth)} reached under ${logicalPath}.`,
         );
       } else {
         const childUi = await walkSectionChain(
