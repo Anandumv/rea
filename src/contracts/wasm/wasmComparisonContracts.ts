@@ -10,10 +10,10 @@ import type { ToolContract } from "../toolContractTypes.js";
 
 export const compareWasmInterfacesInputSchema = z.strictObject({
   left: evidenceInputSchema.describe(
-    "Exact complete inspect_wasm_artifact Evidence or retained session reference",
+    'Complete inspect_wasm_artifact Evidence, its inspect_analysis_view summary, or {"kind":"retained-evidence","evidence_id":"ev_..."} for either. A summary resolves through normalized_result.parent_evidence_id.',
   ),
   right: evidenceInputSchema.describe(
-    "Exact complete inspect_wasm_artifact Evidence or retained session reference",
+    'Complete inspect_wasm_artifact Evidence, its inspect_analysis_view summary, or {"kind":"retained-evidence","evidence_id":"ev_..."} for either. A summary resolves through normalized_result.parent_evidence_id.',
   ),
   max_interface_bytes: wasmInterfaceByteBudgetSchema,
   scope: z
@@ -61,7 +61,7 @@ export const COMPARE_WASM_INTERFACES_CONTRACT = {
   ...toolContractMetadata("compare_wasm_interfaces", evidenceEffects),
   kind: "application",
   description:
-    "Compare typed core WASM import/export names, kinds and exact signatures from two authenticated inspect_wasm_artifact Evidence records. Select imports, exports or both explicitly. MCP references resolve in the current session; CLI references use an explicitly selected --evidence-bundle. max_interface_bytes selects this comparison's independent representation allowance (default 32MiB); raising it cannot restore omitted producer facts. Duplicate names, unsupported types and missing historical interface facets remain unknown. Preserve original module digests and every occurrence; no source acquisition, module execution or runtime-compatibility inference.",
+    "Compare typed core WASM import/export names, kinds and exact signatures from two authenticated inspect_wasm_artifact Evidence records or their summaries. Select imports, exports or both explicitly. A summary resolves through parent_evidence_id. MCP references resolve in the current session; CLI references use an explicitly selected --evidence-bundle. max_interface_bytes selects this comparison's independent representation allowance (default 32MiB); raising it cannot restore omitted producer facts. Duplicate names, unsupported types and missing historical interface facets remain unknown. Preserve original module digests and every occurrence; no source acquisition, module execution or runtime-compatibility inference.",
   inputSchema: compareWasmInterfacesInputSchema,
   outputSchema: evidenceResultOf(wasmInterfaceComparisonSchema),
   examples: [],

@@ -3,20 +3,34 @@ import { z } from "zod";
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import { browserScenarioCompletenessSchema } from "./browserScenarioCaptureValues.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
+import { evidenceInputSchema } from "./evidenceReference.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 
-/** Export already captured scripts into one absent, caller-selected directory. */
+/**
+ * Export already captured scripts into one absent, caller-selected directory.
+ * `capture` is the shared Evidence input. `capture_path` remains the file
+ * selector for a normalized result, a record, a summary, or a bundle.
+ */
 export const exportWebScriptsInputSchema = z.strictObject({
-  capture_path: absoluteLocalPathStringSchema.describe(
-    "Absolute filesystem path to saved inspect_web_page or capture_browser_scenario JSON, normalized result or complete Evidence",
-  ),
+  capture_path: absoluteLocalPathStringSchema
+    .optional()
+    .describe(
+      "Absolute path of a saved inspect_web_page or capture_browser_scenario JSON file: normalized result, complete Evidence, a summary record, or an export_evidence_bundle file. A summary resolves through parent_evidence_id. Set evidence_id when the bundle holds more than one record.",
+    ),
+  capture: evidenceInputSchema
+    .optional()
+    .describe(
+      'Complete inspect_web_page or capture_browser_scenario Evidence, or {"kind":"retained-evidence","evidence_id":"ev_..."} naming that record or its inspect_analysis_view summary. The summary resolves through normalized_result.parent_evidence_id.',
+    ),
+  evidence_id: prefixedDigestSchema("ev")
+    .optional()
+    .describe(
+      "Record to read from a capture_path Evidence bundle, such as a summary's parent_evidence_id. A file that holds one record needs no selection.",
+    ),
   output_directory: absoluteLocalPathStringSchema.describe(
     "Absolute absent filesystem directory for verified scripts and manifest; parent directory must exist",
   ),
 });
-export type ExportWebScriptsInput = z.output<
-  typeof exportWebScriptsInputSchema
->;
 
 const sourceSchema = z.discriminatedUnion("kind", [
   z.strictObject({

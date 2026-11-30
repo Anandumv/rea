@@ -1,6 +1,5 @@
 import { webPageInspectionSchema } from "./browserObservationSchemas.js";
 import { retainedBrowserScenarioCaptureSchema } from "./browserScenarioCapture.js";
-import { parseEvidence } from "./evidence.js";
 import type {
   CapturedWebScript,
   WebScriptExportResult,
@@ -54,30 +53,19 @@ export const SCRIPT_CAPTURE_ADAPTERS: readonly ScriptCaptureAdapter[] = [
   },
 ];
 
-/** Reject unsupported/malformed captures and tampered Evidence before writing. */
+/**
+ * Select scripts from one normalized capture. Evidence envelopes, retained
+ * references, summaries and bundles are admitted by the export workflow.
+ */
 export const selectScriptCapture = (
   raw: unknown,
   adapters: readonly ScriptCaptureAdapter[] = SCRIPT_CAPTURE_ADAPTERS,
 ): SelectedScriptCapture & { readonly sourceEvidenceId: string | null } => {
-  if (
-    typeof raw === "object" &&
-    raw !== null &&
-    ("normalized_result" in raw || "evidence_id" in raw)
-  ) {
-    const evidence = parseEvidence(raw);
-    const selected = adapters
-      .find(({ operation }) => operation === evidence.operation)
-      ?.parse(evidence.normalized_result);
-    if (selected !== undefined)
-      return { ...selected, sourceEvidenceId: evidence.evidence_id };
-  } else {
-    for (const adapter of adapters) {
-      const selected = adapter.parse(raw);
-      if (selected !== undefined)
-        return { ...selected, sourceEvidenceId: null };
-    }
+  for (const adapter of adapters) {
+    const selected = adapter.parse(raw);
+    if (selected !== undefined) return { ...selected, sourceEvidenceId: null };
   }
   throw new TypeError(
-    "Expected a valid inspect_web_page or capture_browser_scenario capture, with retained script sources or response bytes. Evidence envelopes must have a matching operation and semantic identifier.",
+    "Expected a valid inspect_web_page or capture_browser_scenario capture, with retained script sources or response bytes.",
   );
 };

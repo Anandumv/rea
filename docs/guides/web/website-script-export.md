@@ -9,8 +9,15 @@ verified manifest into one caller-selected, absent directory.
 
 For passive inspection, select `include_script_sources: true` (CLI:
 `--include-script-sources`). For scenarios, select
-`capture.network.response_body: true`. Save either the complete Evidence record
-or its normalized result as UTF-8 JSON. MCP `structuredContent` contains the complete Evidence record.
+`capture.network.response_body: true`. Save the normalized result, the complete
+Evidence record, that capture's summary, or an `export_evidence_bundle` file as
+UTF-8 JSON. When a capture fits the response budget, MCP `structuredContent` is
+the complete Evidence record. When it does not, the response is a summary whose
+`parent_evidence_id` names the retained complete capture. `export_web_scripts`
+accepts that id in `capture`, or a summary or bundle file in `capture_path`.
+A summary resolves through `parent_evidence_id`. Set `evidence_id` when a bundle
+holds more than one record. CLI `--evidence-bundle` supplies retained ids the
+capture file does not contain.
 
 The capture must be a regular file. A symlink to a regular file is accepted;
 directories, named pipes and device files are rejected before reading capture
@@ -21,8 +28,8 @@ rea export-web-scripts /analysis/capture.json /analysis/exported-scripts --json
 rea analyze-javascript-application /analysis/exported-scripts/files --json
 ```
 
-MCP uses `export_web_scripts` with `capture_path` and `output_directory` absolute
-filesystem paths. Its inline result includes `analysis_input`, which can be
+MCP uses `export_web_scripts` with absolute `output_directory` and either
+`capture_path` or `capture`. Its inline result includes `analysis_input`, which can be
 passed directly to `analyze_javascript_application`. When no script bytes are
 exportable, `analysis_input` is null and the manifest retains the unavailable
 sources and their reasons. Capture again with the corresponding content option.

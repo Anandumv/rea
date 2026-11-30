@@ -31,13 +31,16 @@ import {
 import { WasmInterfaceBudget } from "../../domain/wasm/wasmInterfaceBudget.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { summaryParentEvidenceId } from "../EvidenceSummaryParent.js";
 import {
+  resolveEvidenceInput,
   resolveEvidenceRequest,
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { z } from "zod";
-import { safeParseEvidence } from "../../domain/evidenceValidation.js";
+import { describeValidationFailure } from "../../domain/validationFailure.js";
+import { readEvidence } from "../../domain/evidenceValidation.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
 import {
@@ -49,14 +52,18 @@ const OPERATION = "compare_wasm_interfaces";
 const parseInspection = (
   raw: unknown,
   side: "left" | "right",
-): Result<{ evidence: Evidence; result: WasmArtifact }, AnalysisInputError> => {
-  const authenticated = safeParseEvidence(raw);
-  if (!authenticated.ok)
-    return inspectionInputFailure(authenticated.error, side);
-  const evidence = authenticated.value;
+  lookup: EvidenceLookup | undefined,
+): Result<{ evidence: Evidence; result: WasmArtifact }, AnalysisError> => {
+  const authenticated = readEvidence(raw, { side });
+  if (!authenticated.ok) return authenticated;
+  const owner = resolveInspectionOwner(authenticated.value, side, lookup);
+  if (!owner.ok) return owner;
+  const evidence = owner.value;
   if (evidence.operation !== "inspect_wasm_artifact")
     return inspectionInputFailure(
-      new TypeError("Expected complete inspect_wasm_artifact Evidence"),
+      new TypeError(
+        "Expected complete inspect_wasm_artifact Evidence or its inspect_analysis_view summary",
+      ),
       side,
     );
   const parsed = wasmArtifactSchema.safeParse(evidence.normalized_result);
@@ -78,16 +85,44 @@ const parseInspection = (
   return ok({ evidence, result });
 };
 
+/** Follow a WASM summary to its retained inspection; other records stay put. */
+const resolveInspectionOwner = (
+  evidence: Evidence,
+  side: "left" | "right",
+  lookup: EvidenceLookup | undefined,
+): Result<Evidence, AnalysisError> => {
+  if (evidence.operation !== "inspect_analysis_view") return ok(evidence);
+  const parentId = summaryParentEvidenceId(evidence, "inspect_wasm_artifact");
+  if (parentId === undefined)
+    return inspectionInputFailure(
+      new TypeError(
+        "Select inspect_wasm_artifact Evidence or its inspect_analysis_view summary",
+      ),
+      side,
+    );
+  const parent = resolveEvidenceInput(
+    { kind: "retained-evidence", evidence_id: parentId },
+    lookup,
+  );
+  if (!parent.ok) return parent;
+  return readEvidence(parent.value, { side });
+};
+
 /** Attribute a rejected side to the input argument that supplied it. */
 const inspectionInputFailure = (
   cause: Error,
   side: "left" | "right",
-): Result<never, AnalysisInputError> =>
-  err(
-    new AnalysisInputError(OPERATION, { cause }, [
-      { path: [side], reason: "invalid_value", message: cause.message },
+): Result<never, AnalysisInputError> => {
+  const message =
+    cause.name === "ZodError"
+      ? `WASM Evidence ${describeValidationFailure(cause)}`
+      : cause.message;
+  return err(
+    new AnalysisInputError(OPERATION, { cause, userMessage: message }, [
+      { path: [side], reason: "invalid_value", message },
     ]),
   );
+};
 
 /** Compare only producer-owned typed facts; no raw WAT or original file is reread. */
 export const compareWasmInterfaces = async (
@@ -111,9 +146,17 @@ export const compareWasmInterfaces = async (
   try {
     await setImmediate();
     assertActive();
-    const parsedLeft = parseInspection(resolved.value.input.left, "left");
+    const parsedLeft = parseInspection(
+      resolved.value.input.left,
+      "left",
+      lookup,
+    );
     if (!parsedLeft.ok) return parsedLeft;
-    const parsedRight = parseInspection(resolved.value.input.right, "right");
+    const parsedRight = parseInspection(
+      resolved.value.input.right,
+      "right",
+      lookup,
+    );
     if (!parsedRight.ok) return parsedRight;
     const left = parsedLeft.value;
     const right = parsedRight.value;

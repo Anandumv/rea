@@ -95,17 +95,10 @@ describe("script capture identity and response projection", () => {
     });
   });
 
-  it("authenticates saved Evidence and rejects changed result bytes", () => {
-    const evidence = scriptCaptureEvidenceFixture();
-    expect(selectScriptCapture(evidence).sourceEvidenceId).toBe(
-      evidence.evidence_id,
+  it("leaves Evidence envelopes to the export workflow", () => {
+    expect(() => selectScriptCapture(scriptCaptureEvidenceFixture())).toThrow(
+      "Expected a valid",
     );
-    expect(() =>
-      selectScriptCapture({
-        ...evidence,
-        normalized_result: scriptScenarioFixture([]),
-      }),
-    ).toThrow("semantic identifier");
   });
 
   it("rejects invalid content digests before publication", () => {

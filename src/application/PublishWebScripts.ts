@@ -20,7 +20,6 @@ import {
 import {
   webScriptExportManifestSchema,
   webScriptExportResultSchema,
-  type ExportWebScriptsInput,
   type ExportedWebScript,
   type WebScriptExportResult,
 } from "../domain/webScriptExport.js";
@@ -48,9 +47,15 @@ interface PublishWebScriptsOptions {
   readonly signal?: AbortSignal;
 }
 
+/** Paths the manifest records after the capture source has been admitted. */
+export interface WebScriptPublicationRequest {
+  readonly capture_path: string;
+  readonly output_directory: string;
+}
+
 /** Exclusively publish verified bytes and a manifest, rolling back partial work. */
 export const publishWebScripts = async (
-  input: ExportWebScriptsInput,
+  input: WebScriptPublicationRequest,
   capture: SelectedScriptCapture & { readonly sourceEvidenceId: string | null },
   captureSha256: string,
   options: PublishWebScriptsOptions,

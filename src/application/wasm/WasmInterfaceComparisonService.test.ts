@@ -2,7 +2,9 @@ import { constants as bufferConstants } from "node:buffer";
 import { expect, it, vi } from "vitest";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { createEvidence, parseEvidence } from "../../domain/evidence.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import { wasmInterfaceComparisonSchema } from "../../contracts/wasm/wasmComparisonContracts.js";
 import { compareWasmInterfaces } from "./WasmInterfaceComparisonService.js";
 import { retainAnalysisResultSources } from "../investigation/recordEvidenceSources.js";
@@ -151,7 +153,7 @@ it("authenticates semantic Evidence and rejects altered artifact digests", async
       right: evidence(facts("f")),
       scope: "both",
     }),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
+  ).toMatchObject({ ok: false, error: { _tag: "EvidenceIntegrityError" } });
   const rebound = JSON.parse(JSON.stringify(evidence(facts("f"))));
   rebound.subject.identity.sha256 = "b".repeat(64);
   expect(
@@ -160,7 +162,85 @@ it("authenticates semantic Evidence and rejects altered artifact digests", async
       right: evidence(facts("f")),
       scope: "both",
     }),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
+  ).toMatchObject({ ok: false, error: { _tag: "EvidenceIntegrityError" } });
+});
+
+it("rejects an empty Evidence object with a bounded integrity error", async () => {
+  const result = await compareWasmInterfaces({
+    left: {},
+    right: evidence(facts("f")),
+    scope: "both",
+  });
+  expect(result.ok).toBe(false);
+  if (result.ok || !(result.error instanceof EvidenceIntegrityError))
+    throw new Error("Expected an Evidence integrity failure");
+  expect(result.error.side).toBe("left");
+  expect(result.error.message.length).toBeLessThan(600);
+  expect(result.error.message).not.toMatch(/"code"\s*:/);
+  const projected = projectAnalysisError(result.error);
+  expect(projected.code).toBe("evidence_integrity_mismatch");
+  expect(JSON.stringify(projected).length).toBeLessThan(2000);
+});
+
+it("resolves a retained summary to its inspect_wasm_artifact parent", async () => {
+  const complete = evidence(facts("f"));
+  const summary = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "typed fixture", version: "1" },
+    {
+      operation: "inspect_analysis_view",
+      parameters: {},
+      result: {
+        kind: "summary",
+        parent_operation: "inspect_wasm_artifact",
+        parent_evidence_id: complete.evidence_id,
+      },
+      confidence: "derived",
+    },
+  );
+  const unrelated = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "typed fixture", version: "1" },
+    {
+      operation: "inspect_analysis_view",
+      parameters: {},
+      result: {
+        kind: "summary",
+        parent_operation: "inspect_web_page",
+        parent_evidence_id: complete.evidence_id,
+      },
+      confidence: "derived",
+    },
+  );
+  const records = new Map(
+    [complete, summary, unrelated].map((record) => [
+      record.evidence_id,
+      record,
+    ]),
+  );
+  const resolved = await compareWasmInterfaces(
+    {
+      left: { kind: "retained-evidence", evidence_id: summary.evidence_id },
+      right: { kind: "retained-evidence", evidence_id: complete.evidence_id },
+      scope: "both",
+    },
+    undefined,
+    (id) => records.get(id),
+  );
+  expect(resolved.ok).toBe(true);
+  const rejected = await compareWasmInterfaces(
+    {
+      left: { kind: "retained-evidence", evidence_id: unrelated.evidence_id },
+      right: complete,
+      scope: "both",
+    },
+    undefined,
+    (id) => records.get(id),
+  );
+  expect(rejected).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisInputError", issues: [{ path: ["left"] }] },
+  });
 });
 
 it("requires the producer's file subject format even for authentic Evidence", async () => {
@@ -195,17 +275,25 @@ it.each(["left", "right"] as const)(
         confidence: "observed",
       },
     );
-    for (const rejected of [tampered, otherSelection])
-      expect(
-        await compareWasmInterfaces({
-          left: side === "left" ? rejected : evidence(facts("f")),
-          right: side === "right" ? rejected : evidence(facts("f")),
-          scope: "both",
-        }),
-      ).toMatchObject({
-        ok: false,
-        error: { issues: [{ path: [side], reason: "invalid_value" }] },
-      });
+    const tamperedResult = await compareWasmInterfaces({
+      left: side === "left" ? tampered : evidence(facts("f")),
+      right: side === "right" ? tampered : evidence(facts("f")),
+      scope: "both",
+    });
+    expect(tamperedResult).toMatchObject({
+      ok: false,
+      error: { _tag: "EvidenceIntegrityError", side },
+    });
+    expect(
+      await compareWasmInterfaces({
+        left: side === "left" ? otherSelection : evidence(facts("f")),
+        right: side === "right" ? otherSelection : evidence(facts("f")),
+        scope: "both",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { issues: [{ path: [side], reason: "invalid_value" }] },
+    });
   },
 );
 
