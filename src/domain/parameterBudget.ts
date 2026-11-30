@@ -43,6 +43,23 @@ export const parameterBudgetLimit = (
   applies_at: "next_call",
 });
 
+/**
+ * Record a measured need on a per-call limit. `exact` means `required` is the
+ * complete amount that admits the request. A lower bound is recorded only when
+ * it already exceeds the control's maximum, which is enough to know that
+ * raising the control cannot admit the request.
+ */
+export const parameterBudgetRequired = (
+  limit: AnalysisParameterLimit,
+  required: number | bigint | undefined,
+  exact = false,
+): AnalysisParameterLimit => {
+  if (typeof required !== "number" || !Number.isSafeInteger(required))
+    return limit;
+  if (!exact && required <= limit.maximum) return limit;
+  return { ...limit, required_value: required };
+};
+
 /** Bind a reader's parameter names to the bounds its input schema uses. */
 export const parameterBudgetLimitFor =
   <Key extends string>(budgets: Readonly<Record<Key, ParameterBudget>>) =>

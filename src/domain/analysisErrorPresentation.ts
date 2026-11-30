@@ -108,6 +108,16 @@ export const analysisErrorRemediationAction = (
   callerLifetime: AnalysisCallerLifetime = "continuing",
 ): string => {
   error = resolvedAnalysisError(error);
+  const refusal = analysisErrorRefusal(error);
+  if (refusal !== undefined) {
+    const typed = analysisRefusalRemediation(refusal, callerLifetime);
+    const note =
+      error instanceof AnalysisResourceConstraintError ||
+      error instanceof AnalysisOutputError
+        ? error.remediationNote
+        : undefined;
+    return note === undefined ? typed : `${typed} ${note}`;
+  }
   const continuing =
     callerLifetime === "continuing"
       ? (error.continuingCallerGuidance?.remediationAction ??
@@ -129,11 +139,6 @@ export const analysisErrorRemediationAction = (
     error.remediationAction !== undefined
   )
     return error.remediationAction;
-  if (error instanceof BrowserObservationError) {
-    const refusal = analysisErrorRefusal(error);
-    if (refusal !== undefined)
-      return analysisRefusalRemediation(refusal, callerLifetime);
-  }
   if (
     error instanceof BrowserObservationError &&
     error.reason === "service_worker_blocked"
@@ -169,10 +174,7 @@ export const analysisErrorRemediationAction = (
     );
   if (error instanceof AnalysisResourceConstraintError) {
     if (error.remediationAction !== undefined) return error.remediationAction;
-    const refusal = analysisErrorRefusal(error);
-    return refusal === undefined
-      ? measuredResourceRemediation(error.resource)
-      : analysisRefusalRemediation(refusal, callerLifetime);
+    return measuredResourceRemediation(error.resource);
   }
   if (
     error instanceof AnalysisTimeoutError &&
@@ -185,11 +187,6 @@ export const analysisErrorRemediationAction = (
     error.remediationAction !== undefined
   )
     return error.remediationAction;
-  if (error instanceof ArtifactOperationError) {
-    const refusal = analysisErrorRefusal(error);
-    if (refusal !== undefined)
-      return analysisRefusalRemediation(refusal, callerLifetime);
-  }
   if (
     error instanceof ArtifactOperationError &&
     error.readerLimit !== undefined

@@ -133,7 +133,7 @@ it("passes through successful data, unbound operations and unknown error values"
   expect(projectCliInputFields(unknown, binding)).toEqual(unknown);
 });
 
-it("renders a generated per-call budget recovery in the command's spelling and keeps authored recovery", () => {
+it("renders a generated per-call budget recovery in the command's spelling and keeps a producer note", () => {
   const cli = createCli();
   const entry = cliCommand(cli, "inspect-pe-resources");
   if (entry === undefined) throw new Error("Expected inspect-pe-resources");
@@ -141,7 +141,7 @@ it("renders a generated per-call budget recovery in the command's spelling and k
     operations: entry.operations,
     commands: cliCommands(cli),
   });
-  const refusal = (remediationAction?: string) =>
+  const refusal = (remediationNote?: string) =>
     new AnalysisResourceConstraintError(
       "inspect_pe_resources",
       "capacity",
@@ -160,7 +160,7 @@ it("renders a generated per-call budget recovery in the command's spelling and k
           applies_at: "next_call",
           required_value: 5000,
         },
-        ...(remediationAction === undefined ? {} : { remediationAction }),
+        ...(remediationNote === undefined ? {} : { remediationNote }),
       },
     );
   const action = (error: AnalysisResourceConstraintError) =>
@@ -176,9 +176,8 @@ it("renders a generated per-call budget recovery in the command's spelling and k
   expect(projectAnalysisError(refusal()).remediation.action).toContain(
     "Pass a larger max_file_bytes on the next inspect_pe_resources call",
   );
-  const authored =
-    "Producer note. Pass a larger max_file_bytes on the next inspect_pe_resources call.";
-  expect(action(refusal(authored))).toBe(authored);
+  const note = "Reads are held in memory.";
+  expect(action(refusal(note))).toBe(`${action(refusal())} ${note}`);
 });
 
 it("spells an input refusal with the CLI command and drops the MCP catalog clause", () => {

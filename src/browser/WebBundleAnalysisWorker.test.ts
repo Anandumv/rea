@@ -20,7 +20,9 @@ import { javaScriptRuntime } from "../domain/runtimeVersion.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
+  webBundleHeapExhaustedNote,
   webBundleHeapExhaustedReason,
   webBundleHeapExhaustedRemediation,
   webBundleMemoryExhaustion,
@@ -959,10 +961,12 @@ it.each(["heap-exit", "heap-exit-after-noise"] as const)(
       });
       expect(error.message).toContain(webBundleHeapExhaustedReason(exhaustion));
       expect(error).toMatchObject({
-        remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
         ...(exhaustion.kind === "bun-allocation"
-          ? {}
+          ? {
+              remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
+            }
           : {
+              remediationNote: webBundleHeapExhaustedNote(exhaustion),
               limit: {
                 control_kind: "parameter",
                 parameter: "max_heap_mb",
@@ -984,6 +988,15 @@ it.each(["heap-exit", "heap-exit-after-noise"] as const)(
           },
         },
       });
+      if (
+        error instanceof AnalysisResourceConstraintError &&
+        exhaustion.kind !== "bun-allocation"
+      ) {
+        const action = projectAnalysisError(error).remediation.action;
+        expect(action).toContain("Pass a larger max_heap_mb");
+        expect(action).toContain(webBundleHeapExhaustedNote(exhaustion));
+        expect(action).not.toContain("Increase max_heap_mb");
+      }
     } finally {
       await worker.close();
     }

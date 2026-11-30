@@ -23,8 +23,6 @@ import { err, ok, type Result } from "../domain/result.js";
 import {
   DEFAULT_REGEX_MATCHING_DEADLINE,
   REGEX_MATCHING_DEADLINE_SETTING,
-  regexMatchingDeadlineContinuingRecovery,
-  regexMatchingDeadlineRecovery,
   type RegexMatchingDeadline,
 } from "../config/regexMatchingDeadline.js";
 import {
@@ -485,7 +483,7 @@ export const regexMatchingDeadlineError = (
   new AnalysisResourceConstraintError(
     operation,
     "cpu",
-    `Regex matching exceeded its supervised deadline of ${String(deadline.deadlineMs)} ms (source ${deadline.source}). ${regexMatchingDeadlineRecovery(deadline)}`,
+    `Regex matching exceeded its supervised deadline of ${String(deadline.deadlineMs)} ms (source ${deadline.source}).`,
     {
       matching_deadline_ms: deadline.deadlineMs,
       matching_deadline_source: deadline.source,
@@ -496,11 +494,11 @@ export const regexMatchingDeadlineError = (
         deadline.deadlineMs,
         deadline.source,
       ),
-      remediationAction: `${regexMatchingDeadlineRecovery(deadline)} Simplify the ECMAScript Unicode regex or use literal mode, then retry.`,
+      remediationNote:
+        "Simplify the ECMAScript Unicode regex or use literal mode, then retry.",
       // A one-shot invocation has ended its session before the caller retries.
       continuingCallerGuidance: {
         userMessage: "The service remains available.",
-        remediationAction: `${regexMatchingDeadlineContinuingRecovery(deadline)} Simplify the ECMAScript Unicode regex or use literal mode, then retry in the same session.`,
       },
     },
   );
@@ -530,6 +528,8 @@ export const regexWorkerHeapError = (
         },
     {
       cause,
+      // Launch flags can set a heap the setting's maximum does not admit, so
+      // they stay in the note after the typed refusal names the setting.
       ...(heap.kind === "effective" && !heap.overridden
         ? {
             limit: analysisSettingLimit(
@@ -537,12 +537,14 @@ export const regexWorkerHeapError = (
               request.heapMiB,
               request.source,
             ),
+            remediationNote: `A positive Node --max-old-space-size, including NODE_OPTIONS, overrides the ${String(request.heapMiB)} MiB worker request. A launch --max-old-space-size-percentage takes precedence over --max-old-space-size in either order. That flag is not limited by this setting's floor or maximum. Simplify the pattern or use literal mode.`,
           }
-        : {}),
-      remediationAction: `${heapBound(heap, request)} Set ${REGEX_WORKER_HEAP_REQUEST_SETTING} in the environment that starts the next REA invocation. Restart REA after changing --max-old-space-size. A launch --max-old-space-size-percentage takes precedence over that flag in either order. Simplify the pattern or use literal mode.`,
-      continuingCallerGuidance: {
-        remediationAction: `${heapBound(heap, request, regexWorkerHeapRequestContinuingRecovery(request))} Call update_analysis_settings with setting regex.worker_heap_request_mib to change the request for the next worker in this session. Launch heap flags can still override it. The launch seed remains ${REGEX_WORKER_HEAP_REQUEST_SETTING}. A launch --max-old-space-size-percentage takes precedence over --max-old-space-size in either order. Simplify the pattern or use literal mode.`,
-      },
+        : {
+            remediationAction: `${heapBound(heap, request)} Set ${REGEX_WORKER_HEAP_REQUEST_SETTING} in the environment that starts the next REA invocation. Restart REA after changing --max-old-space-size. A launch --max-old-space-size-percentage takes precedence over that flag in either order. Simplify the pattern or use literal mode.`,
+            continuingCallerGuidance: {
+              remediationAction: `${heapBound(heap, request, regexWorkerHeapRequestContinuingRecovery(request))} Call update_analysis_settings with setting regex.worker_heap_request_mib to change the request for the next worker in this session. Launch heap flags can still override it. The launch seed remains ${REGEX_WORKER_HEAP_REQUEST_SETTING}. A launch --max-old-space-size-percentage takes precedence over --max-old-space-size in either order. Simplify the pattern or use literal mode.`,
+            },
+          }),
     },
   );
 /**

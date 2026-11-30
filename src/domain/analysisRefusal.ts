@@ -55,6 +55,18 @@ export type AnalysisRefusal =
 /** A budget the caller can raise: a registered setting or a per-call parameter. */
 export type AdjustableBudget = AnalysisSettingLimit | AnalysisParameterLimit;
 
+/**
+ * Whether raising this budget can admit the request. False when the effective
+ * value is already the maximum, or the measured need is above it.
+ */
+export const adjustableBudgetAdmitsIncrease = (
+  budget: AdjustableBudget,
+): boolean =>
+  (budget.effective_value === null ||
+    budget.effective_value < budget.maximum) &&
+  (budget.required_value === undefined ||
+    budget.required_value <= budget.maximum);
+
 const fieldName = (field: RefusalField): string => field.map(String).join(".");
 
 const UNCHANGED = "Repeating the unchanged request is not expected to succeed.";
@@ -169,10 +181,10 @@ const adjustableBudgetRemediation = (
     value === null
       ? `The effective ${control} value is unknown`
       : `${operation} reached its ${control} budget of ${quantity(value, unit)}${source === undefined ? "" : ` (source ${source})`}`;
-  if (value !== null && value >= maximum)
-    return `${effective}. ${control} is already at its maximum (${range}); narrow the request or select a smaller input. ${UNCHANGED}`;
   if (required !== undefined && required > maximum)
     return `${effective}. The request requires ${quantity(required, unit)}, above the ${control} maximum (${range}); narrow the request or select a smaller input. ${UNCHANGED}`;
+  if (value !== null && value >= maximum)
+    return `${effective}. ${control} is already at its maximum (${range}); narrow the request or select a smaller input. ${UNCHANGED}`;
   const atLeast =
     required === undefined ? "" : `at least ${quantity(required, unit)}; `;
   const bounds = `(${atLeast}range ${range}), then retry.`;

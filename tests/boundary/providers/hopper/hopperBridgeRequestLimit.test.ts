@@ -3,7 +3,6 @@ import {
   HopperFixtureLauncher,
   trackHopperClient,
 } from "./hopperClient.fixture.js";
-import { bridgeMaxRequestBytesRecovery } from "../../../../src/config/bridgeMaxRequestBytes.js";
 import { expect, it, vi } from "vitest";
 
 import { AnalysisResourceConstraintError } from "../../../../src/domain/analysisErrorCore.js";
@@ -33,8 +32,9 @@ it("reports a Hopper ceiling mismatch and releases the fixture", async () => {
     bridge_max_request_bytes: 16777216,
     client_max_request_bytes: 1048576,
   });
-  expect(started.error.remediationAction).toBe(
-    bridgeMaxRequestBytesRecovery(limit(1048576), "Hopper"),
+  expect(started.error.remediationAction).toBeUndefined();
+  expect(started.error.remediationNote).toContain(
+    "keeps the ceiling it started with",
   );
   const process = launcher.processes[0];
   if (process === undefined)
@@ -75,8 +75,9 @@ it("refuses an oversized Hopper request before the fixture receives it", async (
     resource: "transport",
     request_sent: false,
   });
-  expect(refused.error.remediationAction).toBe(
-    bridgeMaxRequestBytesRecovery(limit(8192), "Hopper"),
+  expect(refused.error.remediationAction).toBeUndefined();
+  expect(refused.error.remediationNote).toContain(
+    "keeps the ceiling it started with",
   );
   expect(launcher.requests.map(({ method }) => method)).not.toContain(
     "set_address_name",
@@ -115,8 +116,9 @@ it("refuses a Hopper payload whose JSON expansion exceeds the ceiling before ser
     expect(refused.error.reportedLimits).toMatchObject({
       max_request_bytes: 8192,
     });
-    expect(refused.error.remediationAction).toBe(
-      bridgeMaxRequestBytesRecovery(limit(8192), "Hopper"),
+    expect(refused.error.remediationAction).toBeUndefined();
+    expect(refused.error.remediationNote).toContain(
+      "keeps the ceiling it started with",
     );
     expect(launcher.requests.map(({ method }) => method)).not.toContain(
       "set_address_name",

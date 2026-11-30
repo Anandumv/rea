@@ -276,7 +276,10 @@ it("binds producer_limits.output_bytes when the debugger bridge reports its repl
     effective_value: resolvePwntoolsLimits().output_bytes,
   });
   expect(projected.remediation.action).toContain(
-    "Increase producer_limits.output_bytes",
+    "Pass a larger producer_limits.output_bytes",
+  );
+  expect(projected.remediation.action).toContain(
+    "File output follows the selected output allowance",
   );
   expect(projected.remediation.action).not.toContain("--");
 });

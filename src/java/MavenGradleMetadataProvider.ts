@@ -12,12 +12,10 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import {
-  MAVEN_GRADLE_FILE_BYTES,
   mavenGradleFileBytesLimit,
   mavenGradleReportLimit,
   mavenGradleReportLimits,
@@ -25,6 +23,8 @@ import {
   type MavenGradleReportLimitField,
   type InspectMavenGradleMetadataInput,
 } from "../domain/java/mavenGradleMetadata.js";
+import { parameterFileSizeConstraint } from "../domain/analysisErrorCore.js";
+import { parameterBudgetRequired } from "../domain/parameterBudget.js";
 import { err, ok } from "../domain/result.js";
 import { MAVEN_GRADLE_METADATA_FORMAT } from "./MavenGradleMetadata.errors.js";
 import { MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY } from "./MavenGradleMetadataProviderIdentity.js";
@@ -84,13 +84,6 @@ export class MavenGradleMetadataProvider {
   }
 }
 
-const inputBudgetRemediation = (
-  input: InspectMavenGradleMetadataInput,
-): string =>
-  input.max_file_bytes >= MAVEN_GRADLE_FILE_BYTES.maximum
-    ? `The file exceeds the ${String(MAVEN_GRADLE_FILE_BYTES.maximum)}-byte input ceiling this operation accepts; select a smaller artifact.`
-    : `Raise max_file_bytes above ${String(input.max_file_bytes)} bytes, up to ${String(MAVEN_GRADLE_FILE_BYTES.maximum)}, or select a smaller artifact; this is the caller-selected input read budget.`;
-
 const REPORT_LIMIT_FIELDS = Object.keys(
   MAVEN_GRADLE_REPORT_LIMIT_BOUNDS,
 ) as MavenGradleReportLimitField[];
@@ -131,30 +124,21 @@ const mavenGradleMetadataFailure = (
             ...(limit === undefined
               ? {}
               : {
-                  limit,
-                  remediationAction:
-                    maximum < limit.maximum &&
-                    (required === undefined || required <= limit.maximum)
-                      ? `Pass a larger ${limit.parameter}${required === undefined ? "" : ` (at least ${String(required)})`} on the next call for the same document; no restart is required.`
-                      : `${limit.parameter} cannot exceed ${String(limit.maximum)}, which does not admit this document; select a document within that bound.`,
+                  limit: parameterBudgetRequired(
+                    limit,
+                    typeof required === "bigint" ? undefined : required,
+                    true,
+                  ),
                 }),
           });
         },
         fileSize: (failure) =>
-          parseLimitConstraint(
+          parameterFileSizeConstraint(
             OPERATION,
-            "file-size",
-            decodeLimit(
-              MAVEN_GRADLE_METADATA_FORMAT,
-              failure.message,
-              { name: "max_file_bytes", maximum: input.max_file_bytes },
-              { cause: failure },
-            ),
-            {
-              retryable: false,
-              limit: mavenGradleFileBytesLimit(input.max_file_bytes),
-              remediationAction: inputBudgetRemediation(input),
-            },
+            failure.message,
+            mavenGradleFileBytesLimit(input.max_file_bytes),
+            failure.observedBytes,
+            { cause: failure },
           ),
         unclassified: (failure, origin) =>
           origin === "owned-or-classified" &&

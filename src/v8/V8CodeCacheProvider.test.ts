@@ -102,16 +102,19 @@ it.each([
       },
     });
     expect(projected.details?.limit).not.toHaveProperty("required_value");
-    const advice = failure.remediationAction ?? "";
-    expect(projected.remediation?.action).toBe(advice);
-    const changes = [
-      ...advice.matchAll(/\b(raise|lower) (max_strings|min_string_bytes)\b/giu),
-    ].map(([instruction]) => instruction.toLowerCase());
-    expect(changes.sort()).toEqual(
-      retries.map((name) => `raise ${name}`).sort(),
-    );
+    expect(failure.remediationAction).toBeUndefined();
+    const action = projected.remediation?.action ?? "";
+    if (retries.includes("max_strings"))
+      expect(action).toContain("Pass a larger max_strings");
+    else {
+      expect(action).toContain("already at its maximum");
+      expect(action).not.toContain("Pass a larger max_strings");
+    }
+    if (retries.includes("min_string_bytes"))
+      expect(action).toContain("min_string_bytes can also be raised");
+    else expect(action).toContain("min_string_bytes is already at its");
     if (retries.length === 0)
-      expect(advice).toContain("select a smaller artifact");
+      expect(action).toContain("select a smaller input");
   },
 );
 
@@ -190,7 +193,7 @@ it.each([
     scenario: "budget already at 64 MiB ceiling",
     selection: { max_file_bytes: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES },
     effectiveValue: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
-    expectedMessage: "already at its maximum",
+    expectedMessage: "above the max_file_bytes maximum",
   },
 ])(
   "refuses a file larger than the max_file_bytes ceiling ($scenario)",

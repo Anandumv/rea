@@ -23,9 +23,12 @@ import {
   parseFailureAnalysisError,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
-import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
+import {
+  fixedCeilingConstraint,
+  parameterFileSizeConstraint,
+} from "../domain/analysisErrorCore.js";
+import { parameterBudgetRequired } from "../domain/parameterBudget.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import {
@@ -41,34 +44,30 @@ import { parseVsixPackage } from "./VsixPackageParser.js";
 
 const OPERATION = "inspect_vsix_package";
 
-/** The refusal options for an exhausted per-call budget. */
-const budgetRecovery = (parameter: VsixPackageBudget, selected: number) => ({
-  limit: vsixPackageBudgetLimit(parameter, selected),
-  remediationAction:
-    selected >= VSIX_PACKAGE_BUDGETS[parameter].maximum
-      ? `${parameter} is at this operation's maximum of ${String(VSIX_PACKAGE_BUDGETS[parameter].maximum)}; select a complete artifact within that bound.`
-      : `Raise ${parameter} above ${String(selected)}, up to ${String(VSIX_PACKAGE_BUDGETS[parameter].maximum)}, or select a smaller artifact. The budget applies on the next call; repeating the unchanged request does not raise it.`,
-});
+/** The typed limit for an exhausted per-call budget, including a measured need. */
+const budgetLimit = (
+  parameter: VsixPackageBudget,
+  selected: number,
+  required?: number | bigint,
+  exact = false,
+) =>
+  parameterBudgetRequired(
+    vsixPackageBudgetLimit(parameter, selected),
+    required,
+    exact,
+  );
 
 const vsixFileSizeFailure = (
   cause: ArtifactReaderFailure,
   details: AnalysisErrorOptions,
   input: InspectVsixPackageInput,
 ) =>
-  parseLimitConstraint(
+  parameterFileSizeConstraint(
     OPERATION,
-    "file-size",
-    decodeLimit(
-      VSIX_PACKAGE_FORMAT,
-      cause.message,
-      { name: "max_file_bytes", maximum: input.max_file_bytes },
-      { cause },
-    ),
-    {
-      ...details,
-      retryable: false,
-      ...budgetRecovery("max_file_bytes", input.max_file_bytes),
-    },
+    cause.message,
+    vsixPackageBudgetLimit("max_file_bytes", input.max_file_bytes),
+    cause.observedBytes,
+    { ...details, cause },
   );
 
 /** The VSIX parse ceilings, with recovery for each caller-selected budget. */
@@ -106,11 +105,19 @@ const vsixParseLimit = (
       retryable: false,
       // Early-stop parse limits (such as ZIP entry enumeration and streaming
       // manifest reads) only know a lower bound, which parseLimitConstraint
-      // preserves in details.reported_limits; omit required_value unless the
-      // complete total admitting the whole request is known.
+      // preserves in details.reported_limits. required_value is set only for
+      // a complete measurement, or a lower bound that already exceeds the
+      // control's maximum.
       ...(parameter === undefined
         ? {}
-        : budgetRecovery(parameter, cause.failure.limit.maximum)),
+        : {
+            limit: budgetLimit(
+              parameter,
+              cause.failure.limit.maximum,
+              cause.failure.limit.required,
+              cause.failure.limit.exact === true,
+            ),
+          }),
     },
   );
 };

@@ -12,8 +12,11 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
-import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
+import {
+  fixedCeilingConstraint,
+  parameterFileSizeConstraint,
+} from "../domain/analysisErrorCore.js";
+import { parameterBudgetRequired } from "../domain/parameterBudget.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import {
   NUGET_NUPKG_BUDGETS,
@@ -31,14 +34,18 @@ import { parseNugetNupkg } from "./NugetNupkgParser.js";
 
 const OPERATION = "inspect_nuget_nupkg";
 
-/** The refusal options for an exhausted per-call budget. */
-const budgetRecovery = (parameter: NugetNupkgBudget, selected: number) => ({
-  limit: nugetNupkgBudgetLimit(parameter, selected),
-  remediationAction:
-    selected >= NUGET_NUPKG_BUDGETS[parameter].maximum
-      ? `${parameter} is at this operation's maximum of ${String(NUGET_NUPKG_BUDGETS[parameter].maximum)}; select a complete artifact within that bound.`
-      : `Raise ${parameter} above ${String(selected)}, up to ${String(NUGET_NUPKG_BUDGETS[parameter].maximum)}, or select a smaller artifact. The budget applies on the next call; repeating the unchanged request does not raise it.`,
-});
+/** The typed limit for an exhausted per-call budget, including a measured need. */
+const budgetLimit = (
+  parameter: NugetNupkgBudget,
+  selected: number,
+  required?: number | bigint,
+  exact = false,
+) =>
+  parameterBudgetRequired(
+    nugetNupkgBudgetLimit(parameter, selected),
+    required,
+    exact,
+  );
 
 const nupkgFailure = (
   cause: unknown,
@@ -71,7 +78,14 @@ const nupkgFailure = (
               retryable: false,
               ...(parameter === undefined
                 ? {}
-                : budgetRecovery(parameter, failure.failure.limit.maximum)),
+                : {
+                    limit: budgetLimit(
+                      parameter,
+                      failure.failure.limit.maximum,
+                      failure.failure.limit.required,
+                      failure.failure.limit.exact === true,
+                    ),
+                  }),
             },
           );
         }
@@ -102,19 +116,12 @@ const nupkgFailure = (
         return undefined;
       },
       fileSize: (failure) =>
-        parseLimitConstraint(
+        parameterFileSizeConstraint(
           OPERATION,
-          "file-size",
-          decodeLimit(
-            NUGET_NUPKG_FORMAT,
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            ...budgetRecovery("max_file_bytes", input.max_file_bytes),
-          },
+          failure.message,
+          nugetNupkgBudgetLimit("max_file_bytes", input.max_file_bytes),
+          failure.observedBytes,
+          { cause: failure },
         ),
       unclassified: (failure) =>
         new ArtifactOperationError(

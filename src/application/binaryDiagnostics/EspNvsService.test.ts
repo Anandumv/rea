@@ -79,7 +79,8 @@ describe("EspNvsService", () => {
             {
               retryable: false,
               limit: espNvsBudgetLimit("max_file_bytes", input.max_file_bytes),
-              remediationAction: "Raise max_file_bytes.",
+              remediationNote:
+                "The NVS partition can be carved out before inspection.",
             },
           ),
         ),

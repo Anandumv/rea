@@ -92,10 +92,7 @@ const acquisitionConstraint = (
         : {
             retryable: false,
             limit: ntfsJournalFileBytesLimit(maxFileBytes),
-            remediationAction:
-              maxFileBytes < NTFS_JOURNAL_FILE_BYTES.maximum
-                ? `Raise max_file_bytes above ${String(maxFileBytes)} bytes on the next call for the same acquisitions; both are read into memory.`
-                : "max_file_bytes is at its maximum; select a smaller acquisition.",
+            remediationNote: "Both acquisitions are read into memory.",
           }),
     },
   );

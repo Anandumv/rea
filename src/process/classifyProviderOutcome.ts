@@ -9,6 +9,7 @@ import {
   AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
+  type ResourceConstraintOptions,
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -17,7 +18,11 @@ import {
   UnclassifiedProviderFailure,
   type ExaminedProviderOutcome,
 } from "../domain/unclassifiedProviderFailure.js";
-import type { AnalysisLimit } from "../domain/analysisSettings.js";
+import type {
+  AnalysisControlLimit,
+  AnalysisLimit,
+} from "../domain/analysisSettings.js";
+import type { FixedAllowance } from "../domain/fixedAllowanceRemediation.js";
 import {
   describeLaunchFailure,
   type LaunchExhaustedResource,
@@ -220,6 +225,42 @@ const examinedOutcome = (
   };
 };
 
+/**
+ * Recovery for one admitted budget. An adjustable limit cannot carry a
+ * free-text `remediationAction`; that recovery is the typed refusal.
+ */
+type SilentBudgetRecovery = {
+  readonly retryable?: boolean;
+  readonly remediationNote?: string;
+  readonly remediationAction?: never;
+  readonly fixedAllowance?: never;
+  readonly measuredExhaustion?: never;
+};
+
+type BudgetAdmission =
+  | {
+      readonly limit?: AnalysisLimit;
+      readonly recovery?: SilentBudgetRecovery;
+    }
+  | {
+      readonly limit?: Extract<
+        AnalysisControlLimit,
+        { readonly control_kind: "environment" }
+      >;
+      readonly recovery?: ResourceConstraintRecovery;
+    }
+  | {
+      readonly limit?: undefined;
+      readonly recovery?:
+        | { readonly fixedAllowance: FixedAllowance }
+        | {
+            readonly remediationAction?: string;
+            readonly retryable?: boolean;
+            readonly remediationNote?: string;
+            readonly measuredExhaustion?: true;
+          };
+    };
+
 /** What one provider command needs to turn its outcome into a typed error. */
 export interface ProviderOutcomeContext {
   readonly providerId: string;
@@ -243,21 +284,15 @@ export interface ProviderOutcomeContext {
     /** The budget that was exceeded, when the generic report is not enough. */
     readonly reason?: string;
     readonly limits: ReportedLimits;
-    readonly recovery: ResourceConstraintRecovery;
-    /** The per-call control that raises this allowance, when the caller selects it. */
-    readonly limit?: AnalysisLimit;
-  };
+  } & BudgetAdmission;
   /** The enforced process-tree memory limit, when one was requested. */
   readonly memoryLimitBytes?: number | undefined;
   /** Reported limits and recovery for an inherited CPU or file-size signal. */
   readonly resourceSignal?: (signal: "SIGXCPU" | "SIGXFSZ") => {
     readonly limits: ReportedLimits;
-    readonly recovery: ResourceConstraintRecovery;
-    /** The per-call control that raises this allowance, when the caller selects it. */
-    readonly limit?: AnalysisLimit;
     /** Provider facts appended to the shared report, such as the selected allowance. */
     readonly detail?: string;
-  };
+  } & BudgetAdmission;
   /**
    * The provider's memory setting for a runtime exhaustion report, such as
    * the JVM heap it starts. Without it, recovery follows the resource kind.
@@ -289,6 +324,41 @@ export interface ProviderOutcomeContext {
  * Owner-observed facts, including launch failures, are classified here; only
  * the provider's dialect decides what an exit or a stream failure means.
  */
+const budgetConstraintOptions = (
+  details: AnalysisErrorOptions,
+  admission: BudgetAdmission,
+): ResourceConstraintOptions => {
+  if (
+    admission.limit !== undefined &&
+    (!("control_kind" in admission.limit) ||
+      admission.limit.control_kind === "parameter")
+  ) {
+    const recovery = admission.recovery;
+    return {
+      ...details,
+      limit: admission.limit,
+      ...(recovery?.retryable === undefined
+        ? {}
+        : { retryable: recovery.retryable }),
+      ...(recovery !== undefined &&
+      "remediationNote" in recovery &&
+      recovery.remediationNote !== undefined
+        ? { remediationNote: recovery.remediationNote }
+        : {}),
+    };
+  }
+  return {
+    ...details,
+    ...admission.recovery,
+    ...(admission.limit === undefined ? {} : { limit: admission.limit }),
+  } as ResourceConstraintOptions;
+};
+
+/** Carry caller details that name no separate remediation sentence. */
+const carriedConstraint = (
+  details: AnalysisErrorOptions,
+): ResourceConstraintOptions => details as ResourceConstraintOptions;
+
 export const classifyProviderOutcome = (
   outcome: ProviderOutcome,
   context: ProviderOutcomeContext,
@@ -331,13 +401,7 @@ export const classifyProviderOutcome = (
         "memory",
         context.outputLimit.reason ?? outcome.message,
         context.outputLimit.limits,
-        {
-          ...details,
-          ...context.outputLimit.recovery,
-          ...(context.outputLimit.limit === undefined
-            ? {}
-            : { limit: context.outputLimit.limit }),
-        },
+        budgetConstraintOptions(details, context.outputLimit),
       );
     case "memory-limit":
       return new AnalysisResourceConstraintError(
@@ -345,7 +409,7 @@ export const classifyProviderOutcome = (
         "memory",
         "The owned process tree reached its enforced committed-memory limit.",
         { process_memory_limit_bytes: context.memoryLimitBytes ?? null },
-        details,
+        carriedConstraint(details),
       );
     case "resource-signal": {
       const reported = context.resourceSignal?.(outcome.signal);
@@ -354,11 +418,9 @@ export const classifyProviderOutcome = (
         outcome.signal === "SIGXFSZ" ? "file-size" : "cpu",
         `Producer terminated with ${outcome.signal}; the signal's exact cause is not independently established.${reported?.detail === undefined ? "" : ` ${reported.detail}`}`,
         reported?.limits ?? null,
-        {
-          ...details,
-          ...reported?.recovery,
-          ...(reported?.limit === undefined ? {} : { limit: reported.limit }),
-        },
+        reported === undefined
+          ? carriedConstraint(details)
+          : budgetConstraintOptions(details, reported),
       );
     }
     case "runtime-exhausted": {
@@ -369,7 +431,7 @@ export const classifyProviderOutcome = (
         area === "native-thread" ? "capacity" : "memory",
         `${RUNTIME_NAMES[runtime]} reported running out of memory${area === undefined ? "" : ` (${AREA_NAMES[area]})`} before the process ended. This is reported evidence and does not prove the exact allocation failure.`,
         reported?.limits ?? null,
-        {
+        carriedConstraint({
           ...details,
           diagnostics: {
             ...details.diagnostics,
@@ -387,7 +449,7 @@ export const classifyProviderOutcome = (
                     "Reduce concurrent analysis processes or review the host's available thread and process capacity, then retry.",
                 }
               : {})),
-        },
+        }),
       );
     }
     case "launch-failed":

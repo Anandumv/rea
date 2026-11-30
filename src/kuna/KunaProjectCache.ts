@@ -1031,7 +1031,9 @@ export class KunaProjectCache {
               applies_at: "next_startup",
             },
             remediationAction:
-              "Raise REA_KUNA_CACHE_MAX_BYTES above the export size, or analyze this target with another provider.",
+              total > MAXIMUM_KUNA_CACHE_MAX_BYTES
+                ? `This export is ${String(total)} bytes, above the REA_KUNA_CACHE_MAX_BYTES maximum of ${String(MAXIMUM_KUNA_CACHE_MAX_BYTES)}. Analyze this target with another provider.`
+                : "Raise REA_KUNA_CACHE_MAX_BYTES above the export size, or analyze this target with another provider.",
           },
         ),
       );

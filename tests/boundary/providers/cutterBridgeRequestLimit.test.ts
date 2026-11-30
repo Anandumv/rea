@@ -1,4 +1,3 @@
-import { bridgeMaxRequestBytesRecovery } from "../../../src/config/bridgeMaxRequestBytes.js";
 import { createServer } from "node:net";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 
@@ -346,11 +345,9 @@ it("reports a Cutter ceiling mismatch before opening a command socket", async ()
       bridge_max_request_bytes: 16777216,
       client_max_request_bytes: 33554432,
     });
-    expect(error.remediationAction).toBe(
-      bridgeMaxRequestBytesRecovery(
-        { maximumBytes: 33554432, source: "setting" },
-        "Cutter",
-      ),
+    expect(error.remediationAction).toBeUndefined();
+    expect(error.remediationNote).toContain(
+      "keeps the ceiling it started with",
     );
     return true;
   });
@@ -388,11 +385,9 @@ it("lowers the Cutter command ceiling for both the refusal and a live command", 
     expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
     if (!(error instanceof AnalysisResourceConstraintError)) return false;
     expect(error.reportedLimits).toMatchObject({ max_request_bytes: 8192 });
-    expect(error.remediationAction).toBe(
-      bridgeMaxRequestBytesRecovery(
-        { maximumBytes: 8192, source: "setting" },
-        "Cutter",
-      ),
+    expect(error.remediationAction).toBeUndefined();
+    expect(error.remediationNote).toContain(
+      "keeps the ceiling it started with",
     );
     return true;
   });

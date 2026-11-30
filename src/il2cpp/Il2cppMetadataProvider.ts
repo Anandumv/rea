@@ -58,6 +58,7 @@ import {
 } from "../domain/il2cpp/il2cppMetadata.js";
 import { ELF_VIRTUAL_POINTER_INDEX_LIMIT } from "../domain/native/elfPointerRelocations.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import { parameterBudgetRequired } from "../domain/parameterBudget.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -124,8 +125,13 @@ const failureForPrimary = (
     const selected = cause.failure.limit.maximum;
     return parseLimitConstraint(OPERATION, "memory", cause, {
       retryable: false,
-      limit: il2cppNativeIndexLimit(selected),
-      remediationAction: `The ELF pointer index allowance is max_native_index_bytes = ${String(selected)} bytes. Pass a larger max_native_index_bytes (up to ${String(Number.MAX_SAFE_INTEGER)}) on the next ${OPERATION} call with the same binary_path; no restart is required. Host memory and the binary file allowance are independent. Repeating the unchanged request fails the same way.`,
+      limit: parameterBudgetRequired(
+        il2cppNativeIndexLimit(selected),
+        cause.failure.limit.required,
+        cause.failure.limit.exact === true,
+      ),
+      remediationNote:
+        "Host memory and the binary file allowance are independent.",
     });
   }
   if (

@@ -46,7 +46,9 @@ it("refuses typed WASM interface growth without asking the caller to wait", () =
         },
       },
     });
-    expect(projected.details?.limit).not.toHaveProperty("required_value");
+    expect(projected.details?.limit).toMatchObject({
+      required_value: DEFAULT_WASM_INTERFACE_REPRESENTATION_BYTES + 1,
+    });
     expect(projected.remediation.action).toContain("max_interface_bytes");
     expect(projected.remediation.action).not.toContain("fixed count");
     expect(projected.remediation.action).not.toMatch(
@@ -96,7 +98,9 @@ it("does not suggest an impossible increase at the runtime representation maximu
         },
       },
     });
-    expect(projected.details?.limit).not.toHaveProperty("required_value");
+    expect(projected.details?.limit).toMatchObject({
+      required_value: MAX_WASM_INTERFACE_REPRESENTATION_BYTES + 1,
+    });
     expect(projected.remediation.action).not.toContain(
       "Raise max_interface_bytes",
     );

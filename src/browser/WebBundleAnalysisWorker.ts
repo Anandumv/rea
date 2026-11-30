@@ -84,8 +84,7 @@ import {
   MIN_WEB_BUNDLE_HEAP_MB,
   webBundleFixedByteBudget,
   webBundleHeapExhaustedReason,
-  webBundleHeapLimit,
-  webBundleHeapExhaustedRemediation,
+  webBundleHeapRefusal,
   webBundleMemoryExhaustion,
   webBundleResultAdmissionFailure,
   webBundleScriptTimeoutRecovery,
@@ -910,7 +909,6 @@ export class WebBundleAnalysisWorker {
             },
             {
               capturedOutput,
-              limit: webBundleHeapLimit(exhaustion),
               ...(failure.exhaustion === undefined
                 ? {}
                 : {
@@ -920,7 +918,7 @@ export class WebBundleAnalysisWorker {
                       ),
                     },
                   }),
-              remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
+              ...webBundleHeapRefusal(exhaustion),
             },
           );
         }

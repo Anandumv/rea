@@ -67,8 +67,10 @@ export const parseMcpToolsListPageBudget = (
 export const mcpToolsListPageBudgetRecovery = (
   budget: McpToolsListPageBudget,
 ): string =>
-  [
-    `The effective ${budget.setting} value is ${String(budget.bytes)} bytes (source ${budget.source}; default ${String(budget.defaultBytes)} bytes, floor ${String(budget.floorBytes)} bytes, maximum ${String(budget.maximumBytes)} bytes).`,
-    `Set ${budget.setting} in the environment that starts REA to a positive decimal integer from ${String(budget.floorBytes)} to ${String(budget.maximumBytes)}, then restart REA.`,
-    "One advertised tool that exceeds the effective budget fails tools/list. Splitting that definition or raising the budget is required; repeating the unchanged request fails the same way.",
-  ].join(" ");
+  budget.bytes >= budget.maximumBytes
+    ? `The effective ${budget.setting} value is already at its maximum of ${String(budget.maximumBytes)} bytes. One advertised tool that exceeds it fails tools/list. Splitting that definition is required; raising the budget cannot admit it.`
+    : [
+        `The effective ${budget.setting} value is ${String(budget.bytes)} bytes (source ${budget.source}; default ${String(budget.defaultBytes)} bytes, floor ${String(budget.floorBytes)} bytes, maximum ${String(budget.maximumBytes)} bytes).`,
+        `Set ${budget.setting} in the environment that starts REA to a positive decimal integer from ${String(budget.floorBytes)} to ${String(budget.maximumBytes)}, then restart REA.`,
+        "One advertised tool that exceeds the effective budget fails tools/list. Splitting that definition or raising the budget is required; repeating the unchanged request fails the same way.",
+      ].join(" ");

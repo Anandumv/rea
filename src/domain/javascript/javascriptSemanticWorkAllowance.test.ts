@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
+import { projectAnalysisError } from "../analysisErrorProjection.js";
 import {
   DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES,
   MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES,
@@ -135,14 +136,26 @@ it("does not advise raising an allowance already at its maximum", () => {
       source: "runtime",
     },
   );
-  // Only an allowance below the maximum names the tools that raise it.
-  for (const tool of [
+  // Only an allowance below the maximum names the control that raises it.
+  const belowContinuing = projectAnalysisError(below, "continuing");
+  const cappedContinuing = projectAnalysisError(capped, "continuing");
+  const belowInvocation = projectAnalysisError(below, "invocation");
+  const cappedInvocation = projectAnalysisError(capped, "invocation");
+  expect(belowContinuing.remediation.action).toContain(
     "update_analysis_settings",
+  );
+  expect(cappedContinuing.remediation.action).not.toContain(
+    "update_analysis_settings",
+  );
+  expect(cappedContinuing.remediation.action).toContain(
+    "already at its maximum",
+  );
+  expect(belowInvocation.remediation.action).toContain(
     "REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES",
-  ]) {
-    expect(below.remediationAction).toContain(tool);
-    expect(capped.remediationAction).not.toContain(tool);
-  }
+  );
+  expect(cappedInvocation.remediation.action).not.toContain(
+    "REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES",
+  );
   expect(capped.limit).toMatchObject({
     effective_value: MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES,
     maximum: MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES,

@@ -794,11 +794,12 @@ it.each([
           expect(projected.message).toContain(
             "128 MiB V8 old-space heap (max_heap_mb)",
           );
-          // The adapter-neutral remediation names the request field; only
-          // the CLI renders its option.
+          // The typed budget names the request field; only the CLI renders
+          // its option. The producer note keeps the budgets this does not raise.
           expect(projected.remediation.action).toContain(
-            "Increase max_heap_mb",
+            "Pass a larger max_heap_mb",
           );
+          expect(projected.remediation.action).toContain("next analysis");
           expect(projected.remediation.action).not.toContain("--max-heap-mb");
         } else {
           expect(projected.message).toContain(

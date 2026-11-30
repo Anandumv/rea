@@ -271,7 +271,9 @@ does not establish another instance.
     limit that is a real format, protocol or representation fact stays fixed
     with its stated reason.
   - Set `required_value` whenever the producer measured the complete need (not
-    a lower bound), and let the
+    a lower bound). Also set it when a lower bound already exceeds the
+    control's maximum, so the refusal can say the limit cannot be raised far
+    enough. Let the
     typed refusal generate the recovery
     ([adjustable budget recovery](../reference/limits-and-recovery.md#adjustable-budget-recovery));
     do not author duplicate recovery prose.

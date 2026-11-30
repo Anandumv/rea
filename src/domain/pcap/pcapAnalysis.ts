@@ -5,6 +5,7 @@ import {
   localPathStringSchema,
 } from "../localPath.js";
 import { digestSchema } from "../digests.js";
+import { adjustableBudgetAdmitsIncrease } from "../analysisRefusal.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 
@@ -60,6 +61,26 @@ export const pcapProducerLimit = (
   applies_at: "next_call",
   ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
 });
+
+/**
+ * Limitation recorded when the DNS wire pass did not run. Names the output
+ * budget and how to raise it, and does not ask for a retry the maximum
+ * cannot admit.
+ */
+export const pcapDnsIdentityLimitation = (
+  reason: string,
+  limit: AnalysisParameterLimit | undefined,
+): string => {
+  const kept =
+    "producer queries and addresses are retained without inferred ownership";
+  if (limit === undefined)
+    return `DNS wire identity extraction was unavailable: ${reason}; ${kept}`;
+  const ceiling = `maximum ${String(limit.maximum)} bytes`;
+  const clause = adjustableBudgetAdmitsIncrease(limit)
+    ? `${limit.parameter} is ${String(limit.effective_value)} bytes; pass a larger value on the next call (${ceiling}) to run the DNS pass`
+    : `${limit.parameter} is ${String(limit.effective_value)} bytes and cannot be raised far enough to run the DNS pass (${ceiling}${limit.required_value === undefined ? "" : `; the pass needs ${String(limit.required_value)} bytes`})`;
+  return `DNS wire identity extraction was unavailable: ${reason}; ${kept}. ${clause}`;
+};
 
 const pcapProducerLimitsSchema = z
   .strictObject({

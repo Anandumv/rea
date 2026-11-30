@@ -77,7 +77,7 @@ export const operationZipMemberCount = (
  * the cap.
  */
 export const zipMemberCountReason = (effectiveValue: number): string =>
-  `ZIP admission reached ${ARTIFACT_MEMBER_COUNT_SETTING} at ${String(effectiveValue)} count. ${memberCountRecovery}`;
+  `ZIP admission reached ${ARTIFACT_MEMBER_COUNT_SETTING} at ${String(effectiveValue)} count.`;
 
 /** A central-directory count refusal for the count admission already resolved. */
 export const zipMemberCountRefusal = (
@@ -92,7 +92,6 @@ export const zipMemberCountRefusal = (
     { member_count: resolved.value },
     {
       ...(cause === undefined ? {} : { cause }),
-      remediationAction: memberCountRecovery,
       limit: analysisSettingLimit(
         ARTIFACT_MEMBER_COUNT_SETTING,
         resolved.value,

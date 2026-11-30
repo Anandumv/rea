@@ -38,13 +38,16 @@ const HEAP_DOES_NOT_RAISE =
  * analysis because the V8 flag is fixed at worker launch and a different heap
  * is not reused.
  */
+export const javaScriptWorkerHeapNote = (heapMb: number): string =>
+  `The effective worker heap for this analysis is ${String(heapMb)} MiB. A changed max_heap_mb applies on the next analysis, which starts a new worker. It does not change a worker that is already running, and it does not require restarting the REA server. ${HEAP_DOES_NOT_RAISE} On Bun, V8 heap flags are ignored: Windows limits the analyzer's committed memory to max_heap_mb plus a 512 MiB reserve, and other Bun hosts enforce no analyzer heap limit.`;
+
 export const javaScriptWorkerHeapRemediation = (heapMb: number): string => {
   const bounds = `an integer from ${String(JAVASCRIPT_WORKER_HEAP_MIB_MINIMUM)} to ${String(JAVASCRIPT_WORKER_HEAP_MIB_MAXIMUM)} (default ${String(JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS.heapMb)} MiB)`;
   const adjustment =
     heapMb >= JAVASCRIPT_WORKER_HEAP_MIB_MAXIMUM
       ? `max_heap_mb is already ${String(heapMb)} MiB, the maximum ${String(JAVASCRIPT_WORKER_HEAP_MIB_MAXIMUM)}. Do not increase it further.`
       : `Increase max_heap_mb, ${bounds}.`;
-  return `${adjustment} The effective worker heap for this analysis is ${String(heapMb)} MiB. A changed max_heap_mb applies on the next analysis, which starts a new worker. It does not change a worker that is already running, and it does not require restarting the REA server. ${HEAP_DOES_NOT_RAISE} On Bun, V8 heap flags are ignored: Windows limits the analyzer's committed memory to max_heap_mb plus a 512 MiB reserve, and other Bun hosts enforce no analyzer heap limit.`;
+  return `${adjustment} ${javaScriptWorkerHeapNote(heapMb)}`;
 };
 
 /**

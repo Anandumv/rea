@@ -354,18 +354,13 @@ describe("per-call parameter budgets", () => {
   });
   const refusal = (
     limit: AnalysisParameterLimit,
-    remediationAction?: string,
   ): AnalysisResourceConstraintError =>
     new AnalysisResourceConstraintError(
       "inspect_elf_notes",
       "capacity",
       "Reads exceed max_file_bytes.",
       null,
-      {
-        retryable: false,
-        limit,
-        ...(remediationAction === undefined ? {} : { remediationAction }),
-      },
+      { retryable: false, limit },
     );
 
   it("derives the next-call value from the measured need for every caller lifetime", () => {
@@ -419,12 +414,29 @@ describe("per-call parameter budgets", () => {
       expect(action).not.toContain("Pass a larger");
   });
 
-  it("keeps a producer's authored recovery beside the typed refusal", () => {
+  it("appends a producer note after the typed refusal", () => {
     const projected = projectAnalysisError(
-      refusal(parameterLimit(1024), "Producer recovery."),
+      new AnalysisResourceConstraintError(
+        "inspect_elf_notes",
+        "capacity",
+        "Reads exceed max_file_bytes.",
+        null,
+        {
+          retryable: false,
+          limit: parameterLimit(1024),
+          remediationNote: "Host memory does not raise this parser limit.",
+        },
+      ),
     );
+    const typed = projectAnalysisError(refusal(parameterLimit(1024)))
+      .remediation.action;
 
-    expect(projected.remediation.action).toBe("Producer recovery.");
+    expect(projected.remediation.action).toBe(
+      `${typed} Host memory does not raise this parser limit.`,
+    );
+    expect(projected.remediation.action).not.toBe(
+      "Host memory does not raise this parser limit.",
+    );
     expect(projected.details?.refusal).toMatchObject({
       kind: "adjustable_budget",
       control: "max_file_bytes",

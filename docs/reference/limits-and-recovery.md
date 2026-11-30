@@ -620,9 +620,14 @@ It has three variants. Each one projects under `details.refusal` with the
 | `adjustable_budget`  | an `AnalysisSettingLimit`, or a `control_kind: "parameter"` limit, bound as `limit`                                                      | `control`, `setting` and `source` (settings only), `effective_value`, `unit`, `range`, `default_value` (parameters only), optional `required_value` |
 | `ambiguous_selector` | `AnalysisInputError` option `ambiguousSelector: { field, candidates }`                                                                   | `field`, `candidates`                                                                                                                               |
 
-Presentation is total over these variants. Authored remediation still wins,
-so a producer that binds a parameter or setting limit omits it unless it adds
-something the facts cannot say. Without it, the variant names the recovery:
+Presentation is total over these variants. The typed refusal names the
+recovery. A producer that binds a parameter or setting limit does not also
+pass `remediationAction`. The `rea/typed-resource-refusal` lint rejects that
+pair on an object literal, and the constructor drops an authored action beside
+an adjustable limit so the typed refusal is what the caller sees.
+`remediationNote` may add one fact the limit cannot say, and presentation
+appends it after the typed recovery. Without a note, the variant names the
+recovery:
 fixed ceilings and their narrowing step, the budget's control and range for the
 caller's lifetime, or the selector field and its candidates. A resource refusal
 never falls back to text about worker limits, the MCP transport, or doctor. An
@@ -634,9 +639,11 @@ caller to inspect the schema.
 The recovery is generated from the refusal's facts only, never from earlier
 calls. `required_value` is the smallest value that admits the refused request;
 the refusal reports it, in `details.limit` and `details.refusal`, whenever the
-producer measured it. A producer that knows only a lower bound, such as the
-reads counted before a refusal, omits it and reports the bound in
-`details.reported_limits`.
+producer measured the complete need. A producer that knows only a lower bound,
+such as the reads counted before a refusal, omits it and reports the bound in
+`details.reported_limits`, unless that bound already exceeds the control's
+maximum. Then `required_value` is the bound, and the recovery says the limit
+cannot be raised far enough.
 
 - A per-call control reads "Pass a larger `<parameter>` on the next
   `<operation>` call (at least `<required_value>`; range

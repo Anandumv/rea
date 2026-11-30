@@ -34,6 +34,43 @@ const isTyped = (options) => {
   );
 };
 
+/**
+ * An adjustable `limit` and a free-text `remediationAction` cannot share one
+ * options object. The typed refusal owns that recovery; extra facts use
+ * `remediationNote`. Measured exhaustion may still explain itself in prose.
+ */
+const propertyValue = (options, name) =>
+  options.properties.find(
+    (property) =>
+      property.type !== "SpreadElement" && keyName(property) === name,
+  )?.value;
+
+/** An environment control is not an adjustable budget, so authored text stays. */
+const environmentControl = (limit) =>
+  limit?.type === "ObjectExpression" &&
+  limit.properties.some(
+    (property) =>
+      property.type !== "SpreadElement" &&
+      keyName(property) === "control_kind" &&
+      property.value?.type === "Literal" &&
+      property.value.value === "environment",
+  );
+
+const authoredBudgetRecovery = (options) => {
+  if (options?.type !== "ObjectExpression") return false;
+  const names = new Set(
+    options.properties
+      .filter((property) => property.type !== "SpreadElement")
+      .map(keyName),
+  );
+  return (
+    names.has("limit") &&
+    names.has("remediationAction") &&
+    !names.has("measuredExhaustion") &&
+    !environmentControl(propertyValue(options, "limit"))
+  );
+};
+
 export default {
   meta: {
     type: "problem",
@@ -45,6 +82,8 @@ export default {
     messages: {
       untyped:
         "Type this resource constraint: pass fixedAllowanceOptions(...) for a fixed ceiling, an AnalysisSettingLimit `limit` for an adjustable budget, an authored remediationAction, or measuredExhaustion: true for an observed exhaustion or occupied admission.",
+      exclusive:
+        "An adjustable limit and remediationAction are mutually exclusive. Pass the limit (and required_value when the complete need is known) and put any extra fact in remediationNote.",
       stale:
         "typed-resource-refusal-baseline.json allows {{allowed}} untyped resource constraints in this file but {{actual}} remain; lower the entry to {{actual}}.",
     },
@@ -58,7 +97,26 @@ export default {
           node.callee.name !== "AnalysisResourceConstraintError"
         )
           return;
-        if (!isTyped(node.arguments[4])) findings.add(node);
+        const options = node.arguments[4];
+        if (authoredBudgetRecovery(options)) {
+          context.report({ node: options, messageId: "exclusive" });
+          return;
+        }
+        if (!isTyped(options)) findings.add(node);
+      },
+      CallExpression(node) {
+        if (
+          node.callee.type !== "Identifier" ||
+          ![
+            "parseLimitConstraint",
+            "sessionSettingConstraint",
+            "toolsListPageBudgetConstraint",
+          ].includes(node.callee.name)
+        )
+          return;
+        const options = node.arguments[node.arguments.length - 1];
+        if (authoredBudgetRecovery(options))
+          context.report({ node: options, messageId: "exclusive" });
       },
       "Program:exit": findings.report,
     };

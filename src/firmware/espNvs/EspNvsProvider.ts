@@ -1,5 +1,7 @@
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
+import {
+  AnalysisInputError,
+  parameterFileSizeConstraint,
+} from "../../domain/analysisErrorCore.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -17,7 +19,6 @@ import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { EspNvsPort } from "../../ports/binaryDiagnostics/EspNvsPort.js";
 import {
   ESP_NVS_PAGE_BYTES,
-  MAX_ESP_NVS_FILE_BYTES,
   espNvsBudgetLimit,
   type EspNvsProviderInput,
 } from "../../domain/firmware/espNvs.js";
@@ -115,10 +116,7 @@ export class EspNvsProvider implements EspNvsPort {
   }
 }
 
-const fileSizeRemediation = (input: EspNvsProviderInput): string =>
-  input.max_file_bytes >= MAX_ESP_NVS_FILE_BYTES
-    ? `The image exceeds the ${String(MAX_ESP_NVS_FILE_BYTES)}-byte input ceiling this operation accepts; carve the NVS partition first.`
-    : `Raise max_file_bytes above ${String(input.max_file_bytes)} bytes within its ${String(MAX_ESP_NVS_FILE_BYTES)}-byte ceiling, or carve the NVS partition first.`;
+const NVS_FILE_NOTE = "The NVS partition can be carved out before inspection.";
 
 const espNvsFailure = (
   cause: unknown,
@@ -149,20 +147,12 @@ const espNvsFailure = (
             })
           : undefined,
       fileSize: (failure) =>
-        parseLimitConstraint(
+        parameterFileSizeConstraint(
           OPERATION,
-          "file-size",
-          decodeLimit(
-            "esp-nvs",
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: espNvsBudgetLimit("max_file_bytes", input.max_file_bytes),
-            remediationAction: fileSizeRemediation(input),
-          },
+          failure.message,
+          espNvsBudgetLimit("max_file_bytes", input.max_file_bytes),
+          failure.observedBytes,
+          { cause: failure, remediationNote: NVS_FILE_NOTE },
         ),
     }),
   );

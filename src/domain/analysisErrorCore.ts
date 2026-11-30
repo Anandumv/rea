@@ -1,5 +1,9 @@
 import type { JsonValue } from "./jsonValue.js";
-import type { AnalysisParameterLimit } from "./analysisSettings.js";
+import type {
+  AnalysisLimit,
+  AnalysisParameterLimit,
+  AnalysisSettingLimit,
+} from "./analysisSettings.js";
 import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
 import type { AmbiguousSelector } from "./analysisRefusal.js";
 import type { ArtifactIntegrityCheck } from "./artifactOperationError.js";
@@ -127,17 +131,26 @@ export class AnalysisResourceConstraintError extends AnalysisError {
     readonly resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
     readonly reason: string,
     readonly reportedLimits: Readonly<Record<string, JsonValue>> | null,
-    options?: AnalysisErrorOptions &
-      ResourceConstraintRecovery & { readonly requestSent?: boolean },
+    options?: ResourceConstraintOptions,
   ) {
     super(`Resource constraint during ${operation}: ${reason}`, options);
     this.recovery = resourceConstraintRecoveryFrom(options);
     this.requestSent = options?.requestSent;
   }
 
-  /** Projection of `recovery`. Absent when recovery names a fixed allowance. */
+  /** Projection of `recovery`. Absent when recovery names a fixed allowance or a typed limit. */
   get remediationAction(): string | undefined {
     return this.recovery.remediationAction;
+  }
+
+  /**
+   * Projection of `recovery`. A fact the typed refusal cannot say, appended
+   * after its recovery. It does not replace that recovery.
+   */
+  get remediationNote(): string | undefined {
+    return "remediationNote" in this.recovery
+      ? this.recovery.remediationNote
+      : undefined;
   }
 
   /**
@@ -160,12 +173,45 @@ export class AnalysisResourceConstraintError extends AnalysisError {
   }
 }
 
+const adjustableBudgetLimit = (
+  limit: AnalysisLimit | undefined,
+): limit is AnalysisSettingLimit | AnalysisParameterLimit =>
+  limit !== undefined &&
+  (!("control_kind" in limit) || limit.control_kind === "parameter");
+
 const resourceConstraintRecoveryFrom = (
-  options: ResourceConstraintRecovery | undefined,
+  options: ResourceConstraintOptions | undefined,
 ): ResourceConstraintRecovery => {
   if (options?.fixedAllowance !== undefined)
     return {
       fixedAllowance: options.fixedAllowance,
+      ...(options.remediationNote === undefined
+        ? {}
+        : { remediationNote: options.remediationNote }),
+      ...(options.retryable === undefined
+        ? {}
+        : { retryable: options.retryable }),
+    };
+  // An adjustable limit owns its recovery. A free-text action passed beside
+  // it is not stored, so it cannot replace the typed refusal.
+  if (
+    adjustableBudgetLimit(options?.limit) &&
+    options?.measuredExhaustion !== true
+  ) {
+    const retryable = options?.retryable;
+    if (options?.remediationNote !== undefined)
+      return {
+        remediationNote: options.remediationNote,
+        ...(retryable === undefined ? {} : { retryable }),
+      };
+    return retryable === undefined ? {} : { retryable };
+  }
+  if (options?.remediationNote !== undefined)
+    return {
+      remediationNote: options.remediationNote,
+      ...(options.measuredExhaustion === undefined
+        ? {}
+        : { measuredExhaustion: options.measuredExhaustion }),
       ...(options.retryable === undefined
         ? {}
         : { retryable: options.retryable }),
@@ -220,7 +266,9 @@ export const fixedCeilingConstraint = (
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
   reason: string,
   ceiling: FixedAllowance,
-  options?: AnalysisErrorOptions,
+  options?: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly remediationNote?: string;
+  },
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(operation, resource, reason, null, {
     ...options,
@@ -240,9 +288,16 @@ export const parameterFileSizeConstraint = (
   reason: string,
   limit: AnalysisParameterLimit,
   observedBytes: bigint | undefined,
-  options?: AnalysisErrorOptions,
+  options?: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly remediationNote?: string;
+  },
 ): AnalysisResourceConstraintError => {
-  if (observedBytes !== undefined && observedBytes > BigInt(limit.maximum))
+  // A size that cannot be named as required_value still cannot be raised to.
+  if (
+    observedBytes !== undefined &&
+    observedBytes > BigInt(Number.MAX_SAFE_INTEGER) &&
+    observedBytes > BigInt(limit.maximum)
+  )
     return fixedCeilingConstraint(
       operation,
       "file-size",
@@ -289,11 +344,9 @@ export const sessionSettingConstraint = (
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
   reason: string,
   reportedLimits: Readonly<Record<string, JsonValue>> | null,
-  options: Omit<AnalysisErrorOptions, "limit"> &
-    ResourceConstraintRecovery & {
-      readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
-      readonly requestSent?: boolean;
-    },
+  options: ResourceConstraintOptions & {
+    readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
+  },
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -318,31 +371,54 @@ export const resourceConstraintRecovery = (
             ? {}
             : { narrowing: text(recovery.fixedAllowance.narrowing) }),
         },
+        ...(recovery.remediationNote === undefined
+          ? {}
+          : { remediationNote: text(recovery.remediationNote) }),
         ...(recovery.retryable === undefined
           ? {}
           : { retryable: recovery.retryable }),
       }
-    : {
-        ...(recovery.remediationAction === undefined
-          ? {}
-          : { remediationAction: text(recovery.remediationAction) }),
-        ...(recovery.measuredExhaustion === undefined
-          ? {}
-          : { measuredExhaustion: recovery.measuredExhaustion }),
-        ...(recovery.retryable === undefined
-          ? {}
-          : { retryable: recovery.retryable }),
-      };
+    : "remediationNote" in recovery && recovery.remediationNote !== undefined
+      ? {
+          remediationNote: text(recovery.remediationNote),
+          ...(recovery.measuredExhaustion === undefined
+            ? {}
+            : { measuredExhaustion: recovery.measuredExhaustion }),
+          ...(recovery.retryable === undefined
+            ? {}
+            : { retryable: recovery.retryable }),
+        }
+      : {
+          ...(recovery.remediationAction === undefined
+            ? {}
+            : { remediationAction: text(recovery.remediationAction) }),
+          ...(recovery.measuredExhaustion === undefined
+            ? {}
+            : { measuredExhaustion: recovery.measuredExhaustion }),
+          ...(recovery.retryable === undefined
+            ? {}
+            : { retryable: recovery.retryable }),
+        };
 };
 
 /**
  * Producer-specific recovery, or a fixed allowance whose recovery is derived.
  * `measuredExhaustion` declares an observed runtime exhaustion or occupied
  * admission rather than a refusal, so recovery follows the resource kind.
+ * A typed limit does not carry `remediationAction`; `remediationNote` is an
+ * extra fact appended after the typed refusal.
  */
 export type ResourceConstraintRecovery =
   | {
       readonly remediationAction?: string;
+      readonly remediationNote?: never;
+      readonly fixedAllowance?: never;
+      readonly measuredExhaustion?: true;
+      readonly retryable?: boolean;
+    }
+  | {
+      readonly remediationNote: string;
+      readonly remediationAction?: never;
       readonly fixedAllowance?: never;
       readonly measuredExhaustion?: true;
       readonly retryable?: boolean;
@@ -350,8 +426,27 @@ export type ResourceConstraintRecovery =
   | {
       readonly fixedAllowance: FixedAllowance;
       readonly remediationAction?: never;
+      readonly remediationNote?: string;
       readonly retryable?: boolean;
     };
+
+type ConstraintRequest = {
+  readonly requestSent?: boolean;
+  readonly retryable?: boolean;
+};
+
+/**
+ * Options for a resource refusal. An adjustable `limit` and a free-text
+ * `remediationAction` cannot be set together: the typed refusal owns that
+ * recovery, and `remediationNote` may only add a fact the limit cannot say.
+ */
+export type ResourceConstraintOptions = AnalysisErrorOptions &
+  ConstraintRequest & {
+    readonly remediationAction?: string;
+    readonly remediationNote?: string;
+    readonly fixedAllowance?: FixedAllowance;
+    readonly measuredExhaustion?: true;
+  };
 
 /** Provider-neutral invalid analysis input or output at an application boundary. */
 export class AnalysisProtocolError extends AnalysisError {
@@ -418,6 +513,11 @@ export interface AnalysisOutputErrorOptions extends AnalysisErrorOptions {
   /** Caller-facing explanation for a deterministic, diagnosable refusal. */
   readonly userMessage?: string;
   readonly remediationAction?: string;
+  /**
+   * A fact appended after the typed refusal when this output carries an
+   * adjustable limit and no authored action. It does not replace that refusal.
+   */
+  readonly remediationNote?: string;
   readonly cleanupOnly?: boolean;
 }
 
@@ -426,6 +526,7 @@ export class AnalysisOutputError extends AnalysisError {
   readonly _tag = "AnalysisOutputError";
   override readonly userMessage: string | undefined;
   readonly remediationAction: string | undefined;
+  readonly remediationNote: string | undefined;
   readonly cleanupOnly: boolean;
 
   constructor(
@@ -436,6 +537,7 @@ export class AnalysisOutputError extends AnalysisError {
     super(`Invalid analysis output for ${operation}: ${reason}`, options);
     this.userMessage = options?.userMessage;
     this.remediationAction = options?.remediationAction;
+    this.remediationNote = options?.remediationNote;
     this.cleanupOnly = options?.cleanupOnly ?? false;
   }
 }

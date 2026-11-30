@@ -101,16 +101,21 @@ export const bridgeRequestLimit = (limit: BridgeMaxRequestBytes) =>
     limit.source,
   );
 
-export const bridgeMaxRequestBytesRecovery = (
+const bridgeRequestNote = (peer: BridgePeer): string =>
+  peer === "Ghidra"
+    ? "The Ghidra bridge enforces no request ceiling of its own, so only the REA client applies bridge.max_request_bytes to Ghidra requests."
+    : "The Hopper or Cutter bridge keeps the ceiling it started with until that bridge starts again.";
+
+const bridgeRequestBudget = (
   limit: BridgeMaxRequestBytes,
-  peer: BridgePeer = "Hopper",
-): string =>
-  [
-    `The effective bridge.max_request_bytes value is ${String(limit.maximumBytes)} bytes (source ${limit.source}; default ${String(DEFAULT_BRIDGE_MAX_REQUEST_BYTES)}, floor ${String(MINIMUM_BRIDGE_MAX_REQUEST_BYTES)}, maximum ${String(MAXIMUM_BRIDGE_MAX_REQUEST_BYTES)}). It can be changed at runtime with update_analysis_settings. The launch seed is ${BRIDGE_MAX_REQUEST_BYTES_SETTING}.`,
-    peer === "Ghidra"
-      ? `The Ghidra bridge enforces no request ceiling of its own, so only the REA client applies bridge.max_request_bytes to Ghidra requests.`
-      : "The Hopper or Cutter bridge keeps the ceiling it started with until that bridge starts again.",
-  ].join(" ");
+  required: number | undefined,
+  exact: boolean,
+): ReturnType<typeof bridgeRequestLimit> => {
+  const budget = bridgeRequestLimit(limit);
+  if (required === undefined || !Number.isSafeInteger(required)) return budget;
+  if (!exact && required <= budget.maximum) return budget;
+  return { ...budget, required_value: required };
+};
 
 const limitFacts = (
   limit: BridgeMaxRequestBytes,
@@ -125,7 +130,7 @@ export const bridgeRequestOversizeError = (
   payload: number | { readonly bytesAtLeast: number },
   peer: BridgePeer,
 ): AnalysisResourceConstraintError => {
-  const recovery = bridgeMaxRequestBytesRecovery(limit, peer);
+  const required = typeof payload === "number" ? payload : payload.bytesAtLeast;
   const refusal =
     peer === "Cutter"
       ? `Cutter request exceeds its authenticated frame limit of ${String(limit.maximumBytes)} bytes; no command was sent.`
@@ -133,7 +138,7 @@ export const bridgeRequestOversizeError = (
   return new AnalysisResourceConstraintError(
     operation,
     "transport",
-    `${refusal} ${recovery}`,
+    refusal,
     {
       ...limitFacts(limit),
       ...(typeof payload === "number"
@@ -141,9 +146,9 @@ export const bridgeRequestOversizeError = (
         : { payload_bytes_at_least: payload.bytesAtLeast }),
     },
     {
-      remediationAction: recovery,
+      remediationNote: bridgeRequestNote(peer),
       retryable: false,
-      limit: bridgeRequestLimit(limit),
+      limit: bridgeRequestBudget(limit, required, typeof payload === "number"),
       requestSent: false,
     },
   );
@@ -157,17 +162,16 @@ export const bridgeRequestLimitMismatchError = (
   peer: BridgePeer,
   sent = peer === "Cutter" ? "No command was sent." : "No request was sent.",
 ): AnalysisResourceConstraintError => {
-  const recovery = bridgeMaxRequestBytesRecovery(limit, peer);
   return new AnalysisResourceConstraintError(
     operation,
     "transport",
-    `The ${peer} bridge ceiling is ${String(bridgeBytes)} bytes and the REA client ceiling is ${String(limit.maximumBytes)} bytes. ${sent} An out-of-band ${peer} process defaults to ${String(DEFAULT_BRIDGE_MAX_REQUEST_BYTES)} bytes when ${BRIDGE_MAX_REQUEST_BYTES_SETTING} is unset. ${recovery}`,
+    `The ${peer} bridge ceiling is ${String(bridgeBytes)} bytes and the REA client ceiling is ${String(limit.maximumBytes)} bytes. ${sent} An out-of-band ${peer} process defaults to ${String(DEFAULT_BRIDGE_MAX_REQUEST_BYTES)} bytes when ${BRIDGE_MAX_REQUEST_BYTES_SETTING} is unset.`,
     {
       bridge_max_request_bytes: bridgeBytes,
       client_max_request_bytes: limit.maximumBytes,
     },
     {
-      remediationAction: recovery,
+      remediationNote: bridgeRequestNote(peer),
       retryable: false,
       limit: bridgeRequestLimit(limit),
       requestSent: false,
@@ -179,14 +183,13 @@ export const bridgeRequestLimitMismatchError = (
 export const bridgeResponseOversizeError = (
   limit: BridgeMaxRequestBytes,
 ): AnalysisResourceConstraintError => {
-  const recovery = bridgeMaxRequestBytesRecovery(limit, "Cutter");
   return new AnalysisResourceConstraintError(
     "cutter_command",
     "transport",
-    `Cutter bridge response exceeded its framed transport limit of ${String(limit.maximumBytes)} bytes. ${recovery}`,
+    `Cutter bridge response exceeded its framed transport limit of ${String(limit.maximumBytes)} bytes (bridge.max_request_bytes).`,
     limitFacts(limit),
     {
-      remediationAction: recovery,
+      remediationNote: bridgeRequestNote("Cutter"),
       retryable: false,
       limit: bridgeRequestLimit(limit),
       requestSent: true,

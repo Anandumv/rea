@@ -16,7 +16,12 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
   AnalysisCapabilityUnavailableError,
+  parameterFileSizeConstraint,
 } from "../domain/analysisErrorCore.js";
+import type {
+  AnalysisParameterLimit,
+  AnalysisControlLimit,
+} from "../domain/analysisSettings.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
 import type { ProviderOutcome } from "../process/ProviderOutcome.js";
 import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
@@ -25,7 +30,6 @@ import {
   runtimeControlCapabilityError,
 } from "../domain/runtimeControlUnavailableError.js";
 import { WabtAdmissionError } from "./WabtAdmissionError.js";
-import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
 import {
   DEFAULT_WASM_COMMAND_TIMEOUT_MS,
   WABT_ACCEPTED_RANGE,
@@ -53,6 +57,27 @@ const byteBudgetRecovery = (
 ): string => {
   const maximum = WASM_RESOURCE_MAXIMUMS[WASM_BYTE_BUDGETS[parameter]];
   return `${parameter} is ${String(value)} bytes. ${value < maximum ? `Raise ${parameter} above ${String(value)} bytes (positive integer, maximum ${String(maximum)}), then retry the same complete input after cleanup settles.` : `This is already the runtime representation maximum of ${String(maximum)} bytes; use a suitable smaller complete input or report this blocker.`} The new value applies to the next inspection without restarting REA. command_timeout_ms, other byte budgets and client delivery settings do not raise this allowance. Do not truncate required bytes. Repeating the unchanged request fails the same way.`;
+};
+
+const BYTE_BUDGET_NOTE =
+  "command_timeout_ms, other byte budgets and client delivery settings do not raise this allowance. Do not truncate required bytes.";
+
+/** The per-call control of an exhausted byte budget, including when it is already at its maximum. */
+const wasmByteBudgetLimit = (
+  parameter: WasmByteBudget,
+  value: number,
+): AnalysisParameterLimit => {
+  const key = WASM_BYTE_BUDGETS[parameter];
+  return {
+    control_kind: "parameter",
+    parameter,
+    effective_value: value,
+    unit: "bytes",
+    minimum: 1,
+    maximum: WASM_RESOURCE_MAXIMUMS[key],
+    default_value: WASM_RESOURCE_DEFAULTS[key],
+    applies_at: "next_call",
+  };
 };
 
 /** The per-call control of an exhausted byte budget, while a larger value is selectable. */
@@ -263,14 +288,8 @@ export const wabtFailureDialect = (
       outputLimit: {
         reason: outputLimitReason,
         limits: { max_output_bytes: limits.outputBytes },
-        ...byteBudgetLimit("max_output_bytes", limits.outputBytes),
-        recovery: {
-          retryable: false,
-          remediationAction: byteBudgetRecovery(
-            "max_output_bytes",
-            limits.outputBytes,
-          ),
-        },
+        limit: wasmByteBudgetLimit("max_output_bytes", limits.outputBytes),
+        recovery: { retryable: false, remediationNote: BYTE_BUDGET_NOTE },
       },
       launchUnavailable: (_failure, details) =>
         wabtUnavailable(outcome.message, outcome.cause, details),
@@ -287,21 +306,13 @@ export const wabtFailureDialect = (
             path,
             description: "WebAssembly input",
             field: execution?.inputField ?? ["path"],
-            fileSize: (limit, details) =>
-              new AnalysisResourceConstraintError(
+            fileSize: (failure, details) =>
+              parameterFileSizeConstraint(
                 OPERATION,
-                "file-size",
-                limit.message,
-                { maximum_input_bytes: limits.inputBytes },
-                {
-                  ...details,
-                  retryable: false,
-                  remediationAction: byteBudgetRecovery(
-                    "max_input_bytes",
-                    limits.inputBytes,
-                  ),
-                  ...byteBudgetLimit("max_input_bytes", limits.inputBytes),
-                },
+                failure.message,
+                wasmByteBudgetLimit("max_input_bytes", limits.inputBytes),
+                failure.observedBytes,
+                { ...details, remediationNote: BYTE_BUDGET_NOTE },
               ),
           },
         }

@@ -15,7 +15,9 @@ import {
   type AnalysisExecution,
 } from "../ports/AnalysisProvider.js";
 import {
+  pcapDnsIdentityLimitation,
   pcapResultSchemas,
+  PCAP_PRODUCER_LIMITS,
   PCAP_CAPTURE_HOST_REMEDIATION,
   pcapCaptureHostSupported,
   type PcapRequest,
@@ -58,7 +60,6 @@ import {
   parseCapinfosOutput,
   prepareTsharkBaseOutput,
 } from "./PcapOutput.js";
-import { PCAP_PRODUCER_LIMITS } from "../domain/pcap/pcapAnalysis.js";
 import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
 import { resolveProducerLimits } from "../domain/producerResourceLimits.js";
 import {
@@ -1288,7 +1289,10 @@ export class PcapProvider {
           cause.limit.control_kind === "parameter"
         )
           dnsIdentityLimit = cause.limit;
-        dnsLimitation = `DNS wire identity extraction was unavailable: ${dnsFailureReason(cause)}; producer queries and addresses are retained without inferred ownership${dnsIdentityLimit === undefined ? "" : `. dns_identity_limit names ${dnsIdentityLimit.parameter}; raise it on the next call to run the DNS pass`}`;
+        dnsLimitation = pcapDnsIdentityLimitation(
+          dnsFailureReason(cause),
+          dnsIdentityLimit,
+        );
       }
     } else {
       dnsLimitation =

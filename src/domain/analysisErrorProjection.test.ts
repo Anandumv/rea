@@ -1466,13 +1466,26 @@ it("distinguishes file budgets from a size beyond the parameter maximum", () => 
     limit,
     9n,
   );
-  expect(tooLarge.limit).toBeUndefined();
-  expect(tooLarge.fixedAllowance).toMatchObject({
+  expect(tooLarge.fixedAllowance).toBeUndefined();
+  expect(tooLarge.limit).toMatchObject({
+    effective_value: 4,
+    maximum: 8,
+    required_value: 9,
+  });
+  const action = projectAnalysisError(tooLarge).remediation.action;
+  expect(action).toContain("requires 9 bytes");
+  expect(action).toContain("above the max_file_bytes maximum");
+  expect(action).not.toMatch(/Pass a larger|Raise max_file_bytes/u);
+  const unrepresentable = parameterFileSizeConstraint(
+    "inspect_evtx_archive",
+    "File is too large",
+    limit,
+    BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+  );
+  expect(unrepresentable.limit).toBeUndefined();
+  expect(unrepresentable.fixedAllowance).toMatchObject({
     kind: "input",
     limit: 8,
     unit: "bytes",
   });
-  expect(projectAnalysisError(tooLarge).remediation.action).toContain(
-    "complete artifact",
-  );
 });

@@ -2117,3 +2117,85 @@ it("still resolves slash-separated and extensionless entry points, including bac
     present: true,
   });
 });
+
+/** Stored ZIP whose central directory claims an uncompressed size it does not hold. */
+const declaredManifestZip = (declaredBytes: number): Buffer => {
+  const name = Buffer.from("extension.vsixmanifest");
+  const local = Buffer.alloc(30 + name.length);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(20, 6);
+  local.writeUInt32LE(declaredBytes, 22);
+  local.writeUInt16LE(name.length, 26);
+  name.copy(local, 30);
+  const central = Buffer.alloc(46 + name.length);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(declaredBytes, 24);
+  central.writeUInt16LE(name.length, 28);
+  central.writeUInt32LE(0, 42);
+  name.copy(central, 46);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(central.length, 12);
+  eocd.writeUInt32LE(local.length, 16);
+  return Buffer.concat([local, central, eocd]);
+};
+
+const inspectDeclaredManifest = async (
+  declaredBytes: number,
+  budget: number,
+) => {
+  const root = await createTestTempDirectory("rea-vsix-declared-manifest-");
+  const path = join(root, "demo.hello-1.2.3.vsix");
+  await writeFile(path, declaredManifestZip(declaredBytes));
+  const provider = new VsixPackageProvider();
+  try {
+    return await provider.inspect(
+      inspectVsixPackageInputSchema.parse({
+        path,
+        max_manifest_bytes: budget,
+      }),
+    );
+  } finally {
+    await provider.close();
+  }
+};
+
+it("does not tell the caller to raise max_manifest_bytes past its maximum", async () => {
+  const declared = MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES + 1024;
+  const result = await inspectDeclaredManifest(declared, 1024);
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  const projected = projectAnalysisError(result.error);
+  expect(projected.remediation.action).toContain(
+    "above the max_manifest_bytes maximum",
+  );
+  expect(projected.remediation.action).toContain(String(declared));
+  expect(projected.remediation.action).not.toMatch(
+    /Pass a larger|Raise max_manifest_bytes|up to/u,
+  );
+  expect(projected.details).toMatchObject({
+    limit: {
+      parameter: "max_manifest_bytes",
+      effective_value: 1024,
+      maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
+      required_value: declared,
+    },
+  });
+});
+
+it("names max_manifest_bytes when the declared manifest still fits under the maximum", async () => {
+  const result = await inspectDeclaredManifest(4096, 1024);
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  const action = projectAnalysisError(result.error).remediation.action;
+  expect(action).toContain("max_manifest_bytes");
+  expect(action).toContain("1024");
+  expect(action).toContain(String(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES));
+  expect(action).toContain("4096");
+  expect(action).toMatch(/Pass a larger/u);
+});

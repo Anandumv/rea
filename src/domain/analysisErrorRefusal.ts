@@ -1,5 +1,6 @@
 import {
   AnalysisInputError,
+  AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "./analysisErrorCore.js";
 import type { AnalysisError } from "./analysisErrorBase.js";
@@ -40,6 +41,21 @@ export const analysisErrorRefusal = (
       };
     return undefined;
   }
+  // An unreadable reply can still be a budget refusal. An authored action
+  // stays with that output error; without one, the adjustable limit owns
+  // the recovery.
+  if (
+    error instanceof AnalysisOutputError &&
+    error.remediationAction === undefined &&
+    error.limit !== undefined &&
+    (!("control_kind" in error.limit) ||
+      error.limit.control_kind === "parameter")
+  )
+    return {
+      kind: "adjustable_budget",
+      operation: error.operation,
+      budget: error.limit,
+    };
   if (
     error instanceof ArtifactOperationError &&
     error.fixedAllowance !== undefined

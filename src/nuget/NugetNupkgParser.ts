@@ -108,11 +108,16 @@ const readMemberBytes = async (
   maximum: number,
   label: string,
 ): Promise<Uint8Array> => {
-  const exceeded = (required: number) =>
+  const exceeded = (required: number, exact?: boolean) =>
     decodeLimit(
       NUGET_NUPKG_FORMAT,
       `${label} exceeds the ${String(maximum)}-byte budget.`,
-      { name: "max_nuspec_bytes", maximum, required },
+      {
+        name: "max_nuspec_bytes",
+        maximum,
+        required,
+        ...(exact === true ? { exact: true } : {}),
+      },
     );
   try {
     return await readBoundedZipMember(entry, signal, maximum, exceeded);

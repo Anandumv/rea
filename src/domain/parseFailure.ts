@@ -29,6 +29,11 @@ export interface LimitRef {
   readonly name: string;
   readonly maximum: number;
   readonly required?: number | bigint;
+  /**
+   * Present when `required` is the complete need, not a count of what was
+   * seen before the parse stopped.
+   */
+  readonly exact?: true;
 }
 
 /** JSON-safe public facts for the named limit a parser exhausted. */

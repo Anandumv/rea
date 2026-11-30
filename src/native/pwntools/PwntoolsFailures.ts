@@ -94,10 +94,11 @@ export const pwntoolsBudgetRecovery = (
 export const pwntoolsReplyOutputLimit = (
   limits: PwntoolsProducerLimits,
 ): {
-  readonly remediationAction: string;
+  readonly remediationNote: string;
   readonly limit: AnalysisControlLimit;
 } => ({
-  remediationAction: `Increase producer_limits.output_bytes above ${String(limits.output_bytes)} bytes on the next call; no restart is required. File output follows the selected output allowance unless file_bytes is explicit. Diagnostic output, worker memory, tighter inherited limits and transport remain independent.`,
+  remediationNote:
+    "File output follows the selected output allowance unless file_bytes is explicit. Diagnostic output, worker memory, tighter inherited limits and transport remain independent.",
   limit: producerLimitControl(
     "output_bytes",
     limits.output_bytes,
@@ -291,7 +292,8 @@ const pwntoolsCommandContext = (
       reason: `Owned pwntools stdout and stderr exceeded the selected ${String(limits.diagnostic_bytes)}-byte producer_limits.diagnostic_bytes budget.`,
       limits: { diagnostic_bytes: limits.diagnostic_bytes },
       recovery: {
-        remediationAction: `Increase producer_limits.diagnostic_bytes above ${String(limits.diagnostic_bytes)} bytes on the next call; no restart is required. It bounds retained process stdout and stderr only; output_bytes, file and transport limits remain independent.`,
+        remediationNote:
+          "It bounds retained process stdout and stderr only; output_bytes, file and transport limits remain independent.",
       },
       limit: producerLimitControl(
         "diagnostic_bytes",
@@ -304,7 +306,7 @@ const pwntoolsCommandContext = (
         ? {
             limits: reportedLimits,
             detail: `${reportFailure} ${allowance}`.trim(),
-            recovery: { remediationAction: fileSizeRecovery },
+            recovery: { remediationNote: fileSizeRecovery },
             limit: fileSizeLimit,
           }
         : {
@@ -312,7 +314,8 @@ const pwntoolsCommandContext = (
             detail:
               `${reportFailure} Selected producer_limits.cpu_seconds is ${String(limits.cpu_seconds)} seconds; inherited tighter limits remain enforced.`.trim(),
             recovery: {
-              remediationAction: `Review the reported worker CPU limit and observed signal; the signal alone does not establish exhaustion. Increase producer_limits.cpu_seconds above ${String(limits.cpu_seconds)} on the next call when that policy was limiting. No restart is required; a tighter inherited limit remains enforced. pwntools_timeout_ms does not raise CPU admission.`,
+              remediationNote:
+                "The signal alone does not establish exhaustion. A tighter inherited limit remains enforced. pwntools_timeout_ms does not raise CPU admission.",
             },
             limit: producerLimitControl(
               "cpu_seconds",
@@ -348,7 +351,7 @@ const pwntoolsCommandContext = (
           reportedLimits,
           {
             ...details,
-            remediationAction: fileSizeRecovery,
+            remediationNote: fileSizeRecovery,
             limit: fileSizeLimit,
           },
         );

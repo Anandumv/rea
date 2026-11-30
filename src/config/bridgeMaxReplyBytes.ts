@@ -64,8 +64,8 @@ export const bridgeMaxReplyBytesSchema = positiveDecimalIntegerSchema(
   bridgeMaxReplyBytesConstraint,
 );
 
-const bridgeMaxReplyBytesRecovery = (limit: BridgeMaxReplyBytes): string =>
-  `The effective bridge.max_reply_bytes value is ${String(limit.maximumBytes)} bytes (source ${limit.source}; default ${String(DEFAULT_BRIDGE_MAX_REPLY_BYTES)}, floor ${String(MINIMUM_BRIDGE_MAX_REPLY_BYTES)}, maximum ${String(MAXIMUM_BRIDGE_MAX_REPLY_BYTES)}). Request a smaller page or narrower selection, or raise it with update_analysis_settings; the launch seed is ${BRIDGE_MAX_REPLY_BYTES_SETTING}. REA closed that bridge connection instead of retaining the reply, so the provider session must start again before its next request.`;
+const BRIDGE_REPLY_NOTE =
+  "REA closed that bridge connection instead of retaining the reply, so the provider session must start again before its next request.";
 
 /** Refuse one reply line that exceeds the effective ceiling; nothing past it was kept. */
 export const bridgeReplyOversizeError = (
@@ -73,20 +73,23 @@ export const bridgeReplyOversizeError = (
   limit: BridgeMaxReplyBytes,
   observedBytes: number,
 ): AnalysisResourceConstraintError => {
-  const recovery = bridgeMaxReplyBytesRecovery(limit);
+  const budget = analysisSettingLimit(
+    "bridge.max_reply_bytes",
+    limit.maximumBytes,
+    limit.source,
+  );
   return new AnalysisResourceConstraintError(
     `${peer.toLowerCase()}_bridge_reply`,
     "transport",
-    `${peer} bridge reply exceeded the ${String(limit.maximumBytes)}-byte reply limit: one reply line reached ${String(observedBytes)} bytes, and REA stopped reading it. ${recovery}`,
+    `${peer} bridge reply exceeded the ${String(limit.maximumBytes)}-byte reply limit: one reply line reached ${String(observedBytes)} bytes, and REA stopped reading it.`,
     { max_reply_bytes: limit.maximumBytes, observed_bytes: observedBytes },
     {
-      remediationAction: recovery,
+      remediationNote: BRIDGE_REPLY_NOTE,
       retryable: false,
-      limit: analysisSettingLimit(
-        "bridge.max_reply_bytes",
-        limit.maximumBytes,
-        limit.source,
-      ),
+      limit:
+        Number.isSafeInteger(observedBytes) && observedBytes > budget.maximum
+          ? { ...budget, required_value: observedBytes }
+          : budget,
     },
   );
 };

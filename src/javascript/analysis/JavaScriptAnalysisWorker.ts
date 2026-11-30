@@ -93,7 +93,7 @@ import {
   JAVASCRIPT_WORKER_HEAP_MIB_MAXIMUM,
   JAVASCRIPT_WORKER_HEAP_MIB_MINIMUM,
   javaScriptWorkerHeapExhaustionRecovery,
-  javaScriptWorkerHeapRemediation,
+  javaScriptWorkerHeapNote,
 } from "../../domain/javascript/javascriptAnalysisResourceControls.js";
 import { javaScriptWorkerStaticAnalysisSchema } from "./JavaScriptAnalysisWorkerSchemas.js";
 import {
@@ -1045,7 +1045,7 @@ export class JavaScriptAnalysisWorker {
           this.limits.heapMb,
           this.limits.heapSource,
         ),
-        remediationAction: javaScriptWorkerHeapRemediation(this.limits.heapMb),
+        remediationNote: javaScriptWorkerHeapNote(this.limits.heapMb),
       },
     );
   }
@@ -1302,9 +1302,9 @@ export class JavaScriptAnalysisWorker {
                   this.limits.heapMb,
                   this.limits.heapSource,
                 ),
+                remediationNote: javaScriptWorkerHeapNote(this.limits.heapMb),
               }
-            : {}),
-          remediationAction: recovery.remediationAction,
+            : { remediationAction: recovery.remediationAction }),
         },
       );
     }

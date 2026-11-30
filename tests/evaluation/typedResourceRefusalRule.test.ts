@@ -20,6 +20,12 @@ createRuleTester().run("typed-resource-refusal", rule, {
     construct(", { limit: analysisSettingLimit(setting, value, source) }"),
     construct(', { remediationAction: "Raise the setting." }'),
     construct(", { retryable: true, measuredExhaustion: true }"),
+    construct(
+      ', { limit, remediationAction: "Raise it.", measuredExhaustion: true }',
+    ),
+    construct(
+      ', { limit: { control_kind: "environment", name: "X" }, remediationAction: "Set it." }',
+    ),
     construct(", recovery"),
     'new AnalysisInputError("op", { cause });',
   ],
@@ -39,6 +45,10 @@ createRuleTester().run("typed-resource-refusal", rule, {
     {
       code: construct(", { retryable: false, diagnostics: {} }"),
       errors: [{ messageId: "untyped" }],
+    },
+    {
+      code: construct(', { limit, remediationAction: "Raise it." }'),
+      errors: [{ messageId: "exclusive" }],
     },
   ],
 });

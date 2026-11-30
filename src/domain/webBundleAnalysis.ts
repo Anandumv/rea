@@ -216,6 +216,34 @@ export const webBundleHeapLimit = (
         applies_at: "next_call",
       };
 
+/** Extra facts for a heap refusal whose limit is already a typed budget. */
+export const webBundleHeapExhaustedNote = (
+  exhaustion: WebBundleMemoryExhaustion,
+): string => {
+  switch (exhaustion.kind) {
+    case "v8-heap":
+      return webBundleHeapDoesNotRaise;
+    case "process-commit":
+      return `Raising max_heap_mb raises the Windows process commit limit (max_heap_mb plus the fixed 512 MiB Bun runtime reserve), not a V8 old-space heap. ${webBundleHeapDoesNotRaise}`;
+    case "bun-allocation":
+      return webBundleHeapExhaustedRemediation(exhaustion);
+  }
+};
+
+export const webBundleHeapRefusal = (
+  exhaustion: WebBundleMemoryExhaustion,
+):
+  | {
+      readonly limit: NonNullable<ReturnType<typeof webBundleHeapLimit>>;
+      readonly remediationNote: string;
+    }
+  | { readonly remediationAction: string } => {
+  const limit = webBundleHeapLimit(exhaustion);
+  return limit === undefined
+    ? { remediationAction: webBundleHeapExhaustedRemediation(exhaustion) }
+    : { limit, remediationNote: webBundleHeapExhaustedNote(exhaustion) };
+};
+
 export const webBundleHeapExhaustedRemediation = (
   exhaustion: WebBundleMemoryExhaustion,
 ): string => {

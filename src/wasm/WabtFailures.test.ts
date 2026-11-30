@@ -257,7 +257,7 @@ it.each([false, true])(
       details: {
         resource: "file-size",
         reported_limits: {
-          maximum_input_bytes: WASM_RESOURCE_DEFAULTS.inputBytes,
+          max_input_bytes: WASM_RESOURCE_DEFAULTS.inputBytes,
         },
       },
     });

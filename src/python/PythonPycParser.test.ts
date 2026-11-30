@@ -1476,7 +1476,12 @@ it("preflights expanded shared code-name keys before building their hex table", 
     expect.objectContaining({
       failure: expect.objectContaining({
         kind: "limit",
-        limit: { name: "max_string_bytes", maximum: 4096 },
+        limit: {
+          name: "max_string_bytes",
+          maximum: 4096,
+          required: 2212005,
+          exact: true,
+        },
       }),
       message: expect.stringContaining("max_string_bytes 4096"),
     }),

@@ -9,7 +9,9 @@ import {
 } from "../resources/index.js";
 import type { PythonPycPort } from "../ports/python/PythonPycPort.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { parameterFileSizeConstraint } from "../domain/analysisErrorCore.js";
+import { parameterBudgetRequired } from "../domain/parameterBudget.js";
+import type { LimitRef } from "../domain/parseFailure.js";
 import {
   PYTHON_PYC_READ_BUDGETS,
   pythonPycBudgetLimit,
@@ -36,26 +38,36 @@ const OPERATION = "inspect_python_pyc";
  * A limit owned by one control reports it as `limit`; a product of several
  * controls names each as a related parameter, since no single range applies.
  */
+const PARSER_LIMIT_NOTE =
+  "Waiting or adding host memory does not raise these parser limits.";
+
 const parserLimitRecovery = (
   input: InspectPythonPycInput,
   fields: readonly (keyof PythonPycLimits)[],
+  measured?: Pick<LimitRef, "required" | "exact">,
 ) => {
+  const [only] = fields;
+  if (fields.length === 1 && only !== undefined)
+    return {
+      retryable: false as const,
+      limit: parameterBudgetRequired(
+        pythonPycBudgetLimit(only, input[only]),
+        measured?.required,
+        measured?.exact === true,
+      ),
+      remediationNote: PARSER_LIMIT_NOTE,
+    };
   const actions = fields.map((field) => {
     const selected = input[field];
-    const { maximum } = PYTHON_PYC_READ_BUDGETS[field];
+    const { minimum, maximum } = PYTHON_PYC_READ_BUDGETS[field];
     return selected < maximum
-      ? `Raise ${field} above ${String(selected)}, up to ${String(maximum)}, on the next call.`
-      : `${field} is at this operation's maximum of ${String(maximum)}; select a complete artifact within that bound.`;
+      ? `Pass a larger ${field} on the next call (range ${String(minimum)}..${String(maximum)}).`
+      : `${field} is already at its maximum of ${String(maximum)}; select a complete artifact within that bound.`;
   });
-  const [only] = fields;
   return {
     retryable: false as const,
-    ...(fields.length === 1 && only !== undefined
-      ? { limit: pythonPycBudgetLimit(only, input[only]) }
-      : fields.length > 1
-        ? { related: { parameters: [...fields] } }
-        : {}),
-    remediationAction: `${actions.join(" ")} Repeating the unchanged request fails the same way; waiting or adding host memory does not raise these parser limits.`,
+    ...(fields.length > 1 ? { related: { parameters: [...fields] } } : {}),
+    remediationAction: `${actions.join(" ")} Repeating the unchanged request fails the same way. ${PARSER_LIMIT_NOTE}`,
   };
 };
 
@@ -81,18 +93,22 @@ const failureFor = (
             OPERATION,
             name === "max_depth" ? "capacity" : "memory",
             failure,
-            parserLimitRecovery(input, pythonPycLimitControls(name)),
+            parserLimitRecovery(
+              input,
+              pythonPycLimitControls(name),
+              failure.failure.limit,
+            ),
           );
         },
         fileSize: (failure) =>
-          new AnalysisResourceConstraintError(
+          parameterFileSizeConstraint(
             OPERATION,
-            "file-size",
             failure.message,
-            { max_file_bytes: input.max_file_bytes },
+            pythonPycBudgetLimit("max_file_bytes", input.max_file_bytes),
+            failure.observedBytes,
             {
               cause: failure,
-              ...parserLimitRecovery(input, ["max_file_bytes"]),
+              remediationNote: PARSER_LIMIT_NOTE,
             },
           ),
       }),
