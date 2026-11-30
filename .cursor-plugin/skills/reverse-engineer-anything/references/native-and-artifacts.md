@@ -1039,7 +1039,9 @@ Use `inspect_native_exports` with an absolute `path`, or
 directory or ELF dynamic symbol table on any host without opening a native
 target. Ordinal-only, forwarded and hidden-version exports stay distinct;
 partial or unsupported coverage means the inventory is incomplete, not that
-exports are absent. Use `inspect_macho` for Mach-O. See
+exports are absent. `verify_managed_native_boundaries` accepts this Evidence.
+Those non-exact rows stay inferred or unmatched rather than verified. Use
+`inspect_macho` for Mach-O. See
 [offline binary diagnostics](https://github.com/morluto/rea/blob/main/docs/guides/native/binary-diagnostics.md).
 
 ## Godot PCK

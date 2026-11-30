@@ -6,6 +6,8 @@ import { machoRuntimeSymbolName } from "../native/machoSymbolName.js";
 import type {
   ManagedNativeObservationFacts,
   ManagedNativePlatform,
+  NativeExportQualification,
+  QualifiedNativeExport,
 } from "./managedNativeVerificationSource.js";
 import {
   managedInspectionCoverage,
@@ -26,8 +28,10 @@ export const collectNativeSymbols = (
   observations: readonly ManagedNativeObservationFacts[],
 ): {
   readonly symbols: readonly NativeSymbol[];
+  readonly qualifiedExports: readonly QualifiedNativeExport[];
   readonly accepted: number;
   readonly unsupported: number;
+  readonly unsupportedReasons: readonly string[];
   readonly partialExports: boolean;
   readonly exportLimitations: readonly string[];
   readonly modulePlatformsByEvidenceId: ReadonlyMap<
@@ -36,11 +40,13 @@ export const collectNativeSymbols = (
   >;
 } => {
   const symbols: NativeSymbol[] = [];
+  const qualifiedExports: QualifiedNativeExport[] = [];
   const modulePlatformsByEvidenceId = new Map<string, ManagedNativePlatform>();
   let accepted = 0;
   let unsupported = 0;
   let partialExports = false;
   const exportLimitations: string[] = [];
+  const unsupportedReasons: string[] = [];
   for (const observation of observations) {
     modulePlatformsByEvidenceId.set(
       observation.evidence.evidence_id,
@@ -48,9 +54,13 @@ export const collectNativeSymbols = (
     );
     if (!observation.supported) {
       unsupported += 1;
+      if (observation.unsupportedReason !== null)
+        unsupportedReasons.push(observation.unsupportedReason);
     } else {
       accepted += 1;
       for (const symbol of observation.symbols) symbols.push(symbol);
+      for (const qualified of observation.qualifiedExports)
+        qualifiedExports.push(qualified);
       if (observation.exportCoverage !== undefined) {
         if (!observation.exportCoverage.exhaustive) partialExports = true;
         for (const limitation of observation.exportCoverage.limitations)
@@ -62,8 +72,10 @@ export const collectNativeSymbols = (
   }
   return {
     symbols,
+    qualifiedExports,
     accepted,
     unsupported,
+    unsupportedReasons,
     partialExports,
     exportLimitations,
     modulePlatformsByEvidenceId,
@@ -336,7 +348,7 @@ const pinvokeCandidates = (
   });
 };
 
-const matchPinvoke = (
+const matchSymbols = (
   managed: PinvokeImport,
   symbols: readonly NativeSymbol[],
   supportedNativeEvidence: number,
@@ -390,9 +402,9 @@ const matchPinvoke = (
       match: {
         status: "verified",
         basis:
-          selected.source === "macho-export"
-            ? "exact-export-name"
-            : "exact-function-name",
+          selected.source === "function-dossier"
+            ? "exact-function-name"
+            : "exact-export-name",
         confidence: "observed",
         matched_native: selected,
         candidates,
@@ -434,6 +446,25 @@ const matchPinvoke = (
   };
 };
 
+const inferredLimitation = (
+  basis: Extract<PinvokeMatch, { status: "inferred" }>["basis"],
+): string => {
+  switch (basis) {
+    case "decorated-name-candidate":
+      return "Native symbol matched a decorated candidate rather than the exact declared import name.";
+    case "forwarded-export":
+      return "The matching native export is forwarded to another module and is not an exact in-image name match.";
+    case "hidden-symbol-version":
+      return "The matching native export uses a hidden symbol version, which is not the default version a by-name lookup selects.";
+    case "unresolved-symbol-version":
+      return "The matching native export has an unresolved symbol version, so it is not an exact name match.";
+    default: {
+      const unexpected: never = basis;
+      return unexpected;
+    }
+  }
+};
+
 const pinvokeLimitations = (
   match: PinvokeMatch,
   managed: PinvokeImport,
@@ -442,11 +473,7 @@ const pinvokeLimitations = (
   managed.import_scope_name.trim().length === 0
     ? ["Managed declaration does not name an import scope/module."]
     : []),
-  ...(match.status === "inferred"
-    ? [
-        "Native symbol matched a decorated candidate rather than the exact declared import name.",
-      ]
-    : []),
+  ...(match.status === "inferred" ? [inferredLimitation(match.basis)] : []),
   ...(match.status === "contradicted"
     ? [
         "A symbol name candidate exists, but the supplied native Evidence module identity does not match the managed import scope.",
@@ -463,11 +490,60 @@ const pinvokeLimitations = (
     : []),
 ];
 
+const qualificationBasis = {
+  forwarded: "forwarded-export",
+  "hidden-version": "hidden-symbol-version",
+  "version-unknown": "unresolved-symbol-version",
+} as const satisfies Record<
+  NativeExportQualification,
+  Extract<PinvokeMatch, { status: "inferred" }>["basis"]
+>;
+
+/** Exact rows win. A name that exists only as a non-exact export stays inferred. */
+const matchPinvoke = (
+  managed: PinvokeImport,
+  symbols: readonly NativeSymbol[],
+  qualifiedExports: readonly QualifiedNativeExport[],
+  supportedNativeEvidence: number,
+  modulePlatformsByEvidenceId: ReadonlyMap<string, ManagedNativePlatform>,
+): PinvokeCandidateMatch => {
+  const exact = matchSymbols(
+    managed,
+    symbols,
+    supportedNativeEvidence,
+    modulePlatformsByEvidenceId,
+  );
+  if (exact.match.candidates.length > 0 || qualifiedExports.length === 0)
+    return exact;
+  const fallback = matchSymbols(
+    managed,
+    qualifiedExports.map(({ symbol }) => symbol),
+    supportedNativeEvidence,
+    modulePlatformsByEvidenceId,
+  );
+  const matched = fallback.match.matched_native;
+  if (matched === null || fallback.match.status !== "verified") return fallback;
+  const qualification = qualifiedExports.find(
+    (item) => item.symbol === matched,
+  )?.qualification;
+  if (qualification === undefined) return fallback;
+  return {
+    match: {
+      status: "inferred",
+      basis: qualificationBasis[qualification],
+      confidence: "inferred",
+      matched_native: matched,
+      candidates: fallback.match.candidates,
+    },
+  };
+};
+
 interface VerifyPinvokeContext {
   readonly item: PinvokeImport;
   readonly managedEvidenceId: string;
   readonly native: {
     readonly symbols: readonly NativeSymbol[];
+    readonly qualifiedExports: readonly QualifiedNativeExport[];
     readonly accepted: number;
     readonly modulePlatformsByEvidenceId: ReadonlyMap<
       string,
@@ -500,6 +576,7 @@ export const verifyPinvoke = ({
   const selection = matchPinvoke(
     item,
     native.symbols,
+    native.qualifiedExports,
     native.accepted,
     native.modulePlatformsByEvidenceId,
   );
@@ -544,8 +621,10 @@ interface VerificationResultInput {
   readonly managed: ManagedNativeBoundaryInspection;
   readonly native: {
     readonly symbols: readonly NativeSymbol[];
+    readonly qualifiedExports: readonly QualifiedNativeExport[];
     readonly accepted: number;
     readonly unsupported: number;
+    readonly unsupportedReasons: readonly string[];
     readonly partialExports: boolean;
     readonly exportLimitations: readonly string[];
   };
@@ -604,7 +683,7 @@ export const buildVerificationResult = ({
       total: nativeObservationCount,
       accepted: native.accepted,
       unsupported: native.unsupported,
-      symbols: native.symbols.length,
+      symbols: native.symbols.length + native.qualifiedExports.length,
     },
     summary: {
       ...counts,
@@ -631,9 +710,11 @@ export const buildVerificationResult = ({
         : ["Managed boundary input is partial or unavailable."]),
       ...(native.unsupported === 0
         ? []
-        : [
-            "Some native Evidence operations were unsupported by this workflow.",
-          ]),
+        : native.unsupportedReasons.length > 0
+          ? native.unsupportedReasons
+          : [
+              "Some native Evidence operations were unsupported by this workflow.",
+            ]),
       ...(native.partialExports
         ? ["Some native export inventories are not exhaustive."]
         : []),

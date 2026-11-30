@@ -713,8 +713,17 @@ function implements a specific managed method.
 ## Managed/native boundary rules
 
 `verify_managed_native_boundaries` compares declared P/Invoke module and entry
-point identities with supplied native export or function evidence. Name/module
-matches establish declaration links; they do not establish that a call executed.
+point identities with supplied native export or function evidence. Accepted
+producers are `inspect_native_exports` (PE and ELF), `inspect_macho` exports,
+and `analyze_function` dossiers. Any other operation is skipped: coverage is
+partial, and the limitations name that operation together with these producers.
+A named, non-forwarded PE export and an unversioned or default-version ELF
+export can match as `exact-export-name`. A forwarded PE export, a hidden ELF
+symbol version, and an export whose symbol version could not be read stay
+inferred rather than verified. An ordinal-only PE export has no name to match.
+A missing or partial export table keeps the producer's coverage reason.
+Name/module matches establish declaration links; they do not establish that a
+call executed.
 When either side lacks a usable module identity, a matching name remains
 unresolved and retains the candidate evidence; REA reports a module mismatch
 only when both identities are available and their format-specific comparison

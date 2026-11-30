@@ -60,7 +60,7 @@ export const MANAGED_WORKFLOW_TOOL_CONTRACTS = [
       evidenceEffects,
     ),
     description:
-      "Verify managed P/Invoke/native-boundary declarations against authenticated native export or function Evidence, with inline or exact retained sources, without executing managed code or translating managed metadata tokens into native addresses. The workflow preserves declaration-only, verified, inferred, contradicted, and unresolved states; a name candidate with missing managed or native module identity remains unresolved with its candidate evidence retained.",
+      "Verify managed P/Invoke/native-boundary declarations against authenticated native export or function Evidence, with inline or exact retained sources, without executing managed code or translating managed metadata tokens into native addresses. Accepted producers are inspect_native_exports, inspect_macho, and analyze_function; any other operation is skipped and named with those producers. A named non-forwarded PE export, and an unversioned or default-version ELF export, can verify as an exact export name. Forwarded exports, hidden ELF versions, and unresolved symbol versions stay inferred rather than verified. The workflow preserves declaration-only, verified, inferred, contradicted, and unresolved states; a name candidate with missing managed or native module identity remains unresolved with its candidate evidence retained.",
     kind: "application",
     inputSchema: managedNativeVerificationRequestSchema,
     outputSchema: nativeVerificationOutputSchema,
@@ -81,7 +81,7 @@ export const MANAGED_WORKFLOW_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("import_managed_reconstruction", evidenceEffects),
     description:
-      "Import decompiler-produced managed reconstruction against authenticated inspect_managed_members Evidence supplied inline or by exact retained reference. The workflow locks each method to artifact SHA-256, MVID, metadata token, signature hash, and the limited decoded-IL tuple hash, records the decompiler identity and options, and marks C# or pseudocode as analyst inference rather than canonical byte observation.",
+      "Import decompiler-produced managed reconstruction against authenticated inspect_managed_members Evidence supplied inline or by exact retained reference. The workflow locks each method to artifact SHA-256, MVID, metadata token, signature hash, and the limited decoded-IL tuple hash, records the decompiler identity and options, and marks C# or pseudocode as analyst inference rather than canonical byte observation. Admission refuses a duplicate lock, a kind/language pair that does not agree, a start line after the end line, and a lock that differs from the static member; the refusal names the conflicting entry or the field that differed.",
     kind: "application",
     inputSchema: managedReconstructionImportRequestSchema,
     outputSchema: reconstructionOutputSchema,

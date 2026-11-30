@@ -60,9 +60,11 @@ it("managed reconstruction rejects stale method locks", () => {
       operation: "import_managed_reconstruction",
       issues: [
         {
-          path: ["methods", 0],
+          path: ["methods", 0, "normalized_il_sha256"],
           reason: "invalid_value",
-          message: expect.stringMatching(/does not match/u),
+          message: expect.stringMatching(
+            /normalized_il_sha256 does not match/u,
+          ),
         },
       ],
     },
@@ -76,9 +78,11 @@ it("managed reconstruction rejects stale method locks", () => {
       _tag: "AnalysisInputError",
       issues: [
         {
-          path: ["methods", 0],
+          path: ["methods", 0, "normalized_il_sha256"],
           reason: "invalid_value",
-          message: expect.stringMatching(/does not match/u),
+          message: expect.stringMatching(
+            /normalized_il_sha256 does not match/u,
+          ),
         },
       ],
     });
@@ -168,9 +172,11 @@ it("managed reconstruction rejects locks for partial CIL without normalized iden
       operation: "import_managed_reconstruction",
       issues: [
         {
-          path: ["methods", 0],
+          path: ["methods", 0, "normalized_il_sha256"],
           reason: "invalid_value",
-          message: expect.stringMatching(/does not match/u),
+          message: expect.stringMatching(
+            /normalized_il_sha256 does not match[\s\S]*partial/u,
+          ),
         },
       ],
     },
@@ -245,6 +251,117 @@ describe("managed reconstruction input diagnostics", () => {
     expect(result.error).toMatchObject({
       _tag: "EvidenceIntegrityError",
       message: expect.stringContaining("artifact"),
+    });
+  });
+});
+
+describe("managed reconstruction admission", () => {
+  const method = () => exampleMethod();
+
+  it("rejects a second entry for the same method lock", () => {
+    const first = method();
+    const result = importManagedReconstructionEvidence({
+      ...MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
+      methods: [
+        first,
+        {
+          ...first,
+          reconstruction: {
+            ...first.reconstruction,
+            text: "internal static void Main() { return; }",
+          },
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [
+        {
+          path: ["methods", 1],
+          reason: "invalid_value",
+          message: expect.stringMatching(
+            /conflicts with methods\[0\].*different reconstruction text/u,
+          ),
+        },
+      ],
+    });
+  });
+
+  it("rejects a kind and language that do not agree", () => {
+    const first = method();
+    const result = importManagedReconstructionEvidence({
+      ...MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
+      methods: [
+        {
+          ...first,
+          reconstruction: { ...first.reconstruction, language: "il" },
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [
+        {
+          path: ["methods", 0, "reconstruction", "language"],
+          reason: "invalid_value",
+          message: expect.stringMatching(
+            /decompiled-csharp requires language csharp/u,
+          ),
+        },
+      ],
+    });
+  });
+
+  it("rejects a start line after the end line", () => {
+    const first = method();
+    const result = importManagedReconstructionEvidence({
+      ...MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
+      methods: [
+        {
+          ...first,
+          reconstruction: {
+            ...first.reconstruction,
+            start_line: 8,
+            end_line: 2,
+          },
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [
+        {
+          path: ["methods", 0, "reconstruction", "end_line"],
+          reason: "invalid_value",
+          message: expect.stringMatching(/end_line 2 is before start_line 8/u),
+        },
+      ],
+    });
+  });
+
+  it("names the lock field that differs from the static member", () => {
+    const first = method();
+    const result = importManagedReconstructionEvidence({
+      ...MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
+      methods: [{ ...first, signature_sha256: "9".repeat(64) }],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [
+        {
+          path: ["methods", 0, "signature_sha256"],
+          reason: "invalid_value",
+          message: expect.stringMatching(/signature_sha256 does not match/u),
+        },
+      ],
     });
   });
 });

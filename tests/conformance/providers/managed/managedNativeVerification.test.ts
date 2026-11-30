@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   fileIdentity,
   fileSubjectTarget,
@@ -27,6 +29,11 @@ import {
 import { managedNativeBoundaryInspectionSchema } from "../../../../src/domain/managed/managedArtifact.js";
 import { inspectMachoSchema } from "../../../../src/domain/native/nativeInspection.js";
 import { functionDossierSchema } from "../../../../src/domain/native/functionDossier.js";
+import { parseNativeExports } from "../../../../src/domain/native/nativeExportParser.js";
+import {
+  elfExportImage,
+  peExportImage,
+} from "../../../fixtures/binaryDiagnostics/nativeExports.js";
 
 import { verifyManagedNativeVerificationSource } from "../../../../src/domain/managed/managedNativeVerification.js";
 import { readManagedNativeVerificationSource } from "../../../../src/domain/managed/managedNativeVerificationSource.js";
@@ -1087,4 +1094,211 @@ it("does not treat a raw Mach-O ABI name as an exact underscored C identifier", 
     unresolved: 1,
   });
   expect(result.pinvoke_imports[0]?.candidates).toEqual([]);
+});
+
+const nativeExportsEvidence = (bytes: Buffer, filename: string) => {
+  const path = `/fixtures/${filename}`;
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const inventory = parseNativeExports(bytes, {
+    path,
+    sha256,
+    bytes: bytes.length,
+  });
+  return createEvidence(
+    { path, sha256, format: inventory.format },
+    { id: "rea-native-exports", name: "REA native exports", version: "1" },
+    {
+      operation: "inspect_native_exports",
+      parameters: { path },
+      result: inventory,
+      rawResult: null,
+    },
+  );
+};
+
+const managedBoundaryEvidence = (options: {
+  readonly importName: string;
+  readonly moduleName: string;
+}) => {
+  const bytes = buildManagedPeFixture({
+    targetFramework: null,
+    pinvoke: {
+      importName: options.importName,
+      moduleName: options.moduleName,
+      mappingFlags: 0x200,
+    },
+  });
+  const target = managedPeFixtureTarget(bytes);
+  const inspection = inspectManagedNativeBoundariesBytes(bytes, target);
+  return createEvidence(target, exampleInput().managed_boundaries.provider, {
+    operation: "inspect_managed_native_boundaries",
+    parameters: {},
+    result: inspection,
+  });
+};
+
+describe("inspect_native_exports observations", () => {
+  it("verifies a P/Invoke against a PE export built by the fixture image", () => {
+    const native = nativeExportsEvidence(
+      peExportImage({
+        functions: [{ rva: 0x2000 }],
+        names: [{ name: "Exported", index: 0 }],
+      }),
+      "fixture.dll",
+    );
+    const managed = managedBoundaryEvidence({
+      importName: "Exported",
+      moduleName: "fixture.dll",
+    });
+    const result = verifyManagedNativeVerificationSource(
+      readFixtureSource({
+        managed_boundaries: managed,
+        native_observations: [native],
+      }),
+    );
+    expect(result).toMatchObject({
+      native_observations: {
+        total: 1,
+        accepted: 1,
+        unsupported: 0,
+        symbols: 1,
+      },
+      summary: { verified: 1, inferred: 0, unresolved: 0 },
+      coverage: { status: "complete-within-inputs" },
+      pinvoke_imports: [
+        {
+          status: "verified",
+          basis: "exact-export-name",
+          matched_native: {
+            name: "Exported",
+            source: "native-export",
+            operation: "inspect_native_exports",
+          },
+        },
+      ],
+    });
+  });
+
+  it("keeps a forwarded PE export inferred and names an unsupported producer", () => {
+    const forwarded = nativeExportsEvidence(
+      peExportImage({
+        functions: [{ forwarder: "OTHER.Target" }],
+        names: [{ name: "Exported", index: 0 }],
+      }),
+      "fixture.dll",
+    );
+    const managed = managedBoundaryEvidence({
+      importName: "Exported",
+      moduleName: "fixture.dll",
+    });
+    const unsupported = createEvidence(
+      { path: "/fixtures/other.bin", sha256: "b".repeat(64), format: "pe" },
+      { id: "native", name: "Native", version: "1" },
+      {
+        operation: "inspect_signature",
+        parameters: {},
+        result: { signed: true },
+        rawResult: null,
+      },
+    );
+    const result = verifyManagedNativeVerificationSource(
+      readFixtureSource({
+        managed_boundaries: managed,
+        native_observations: [forwarded, unsupported],
+      }),
+    );
+    expect(result).toMatchObject({
+      native_observations: {
+        total: 2,
+        accepted: 1,
+        unsupported: 1,
+        symbols: 1,
+      },
+      summary: { verified: 0, inferred: 1 },
+      coverage: { status: "partial" },
+      pinvoke_imports: [
+        {
+          status: "inferred",
+          basis: "forwarded-export",
+          matched_native: { name: "Exported", source: "native-export" },
+        },
+      ],
+    });
+    expect(result.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(
+          /1 forwarded export is not an exact in-image name match/u,
+        ),
+        "Native Evidence operation inspect_signature is not accepted by verify_managed_native_boundaries. Supported producers: inspect_native_exports, inspect_macho, analyze_function.",
+      ]),
+    );
+    expect(
+      result.pinvoke_imports[0]?.limitations.some((item) =>
+        item.includes("forwarded to another module"),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not match an ordinal-only PE export by name", () => {
+    const native = nativeExportsEvidence(
+      peExportImage({ functions: [{ rva: 0x2000 }] }),
+      "fixture.dll",
+    );
+    const managed = managedBoundaryEvidence({
+      importName: "Exported",
+      moduleName: "fixture.dll",
+    });
+    const result = verifyManagedNativeVerificationSource(
+      readFixtureSource({
+        managed_boundaries: managed,
+        native_observations: [native],
+      }),
+    );
+    expect(result.pinvoke_imports[0]).toMatchObject({
+      status: "unresolved",
+      basis: "no-native-candidate",
+      matched_native: null,
+    });
+    expect(result.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/1 ordinal-only export has no name to match/u),
+      ]),
+    );
+  });
+
+  it("verifies a default ELF version and infers a hidden one", () => {
+    const image = elfExportImage({
+      symbols: [
+        { name: "plain_native" },
+        { name: "versioned_native", version: 2 },
+        { name: "old_native", version: 0x8002 },
+      ],
+      versionDefinitions: ["libfixture.so", "VER_1"],
+    });
+    const verify = (importName: string) =>
+      verifyManagedNativeVerificationSource(
+        readFixtureSource({
+          managed_boundaries: managedBoundaryEvidence({
+            importName,
+            moduleName: "libfixture.so",
+          }),
+          native_observations: [nativeExportsEvidence(image, "libfixture.so")],
+        }),
+      );
+    expect(verify("plain_native").pinvoke_imports[0]).toMatchObject({
+      status: "verified",
+      basis: "exact-export-name",
+      matched_native: { name: "plain_native", source: "native-export" },
+    });
+    expect(verify("versioned_native").pinvoke_imports[0]).toMatchObject({
+      status: "verified",
+      basis: "exact-export-name",
+      matched_native: { name: "versioned_native" },
+    });
+    expect(verify("old_native").pinvoke_imports[0]).toMatchObject({
+      status: "inferred",
+      basis: "hidden-symbol-version",
+      matched_native: { name: "old_native" },
+    });
+  });
 });

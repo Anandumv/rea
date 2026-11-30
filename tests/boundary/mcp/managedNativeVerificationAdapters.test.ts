@@ -419,7 +419,7 @@ cliTest(
       evidence_links: [managed.evidence_id, native.evidence_id],
     });
     expect(mcpResult.limitations).toContain(
-      "Some native Evidence operations were unsupported by this workflow.",
+      "Native Evidence operation inspect_signature is not accepted by verify_managed_native_boundaries. Supported producers: inspect_native_exports, inspect_macho, analyze_function.",
     );
 
     const tampered = await fileMcp.client.callTool({

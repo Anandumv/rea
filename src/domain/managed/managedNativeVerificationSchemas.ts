@@ -20,7 +20,7 @@ const nativeSymbolSchema = z.strictObject({
   address: z.string().nullable(),
   module_name: z.string().nullable(),
   module_path: z.string().nullable(),
-  source: z.enum(["macho-export", "function-dossier"]),
+  source: z.enum(["macho-export", "function-dossier", "native-export"]),
 });
 
 export type NativeSymbol = z.infer<typeof nativeSymbolSchema>;
@@ -64,7 +64,12 @@ export const pinvokeVerificationSchema = z.discriminatedUnion("basis", [
   z.strictObject({
     ...pinvokeVerificationContextShape,
     status: z.literal("inferred"),
-    basis: z.literal("decorated-name-candidate"),
+    basis: z.enum([
+      "decorated-name-candidate",
+      "forwarded-export",
+      "hidden-symbol-version",
+      "unresolved-symbol-version",
+    ]),
     confidence: z.literal("inferred"),
     matched_native: nativeSymbolSchema,
     candidates: observedCandidatesSchema,
@@ -102,7 +107,9 @@ const nativeVerificationShape = <Source extends z.ZodType>(source: Source) => ({
   native_observations: z
     .array(source)
     .min(1)
-    .describe("Native function or export Evidence records"),
+    .describe(
+      "Native Evidence from inspect_native_exports, inspect_macho, or analyze_function",
+    ),
 });
 
 const distinctNativeSources = (

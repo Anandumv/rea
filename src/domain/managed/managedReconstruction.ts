@@ -142,19 +142,119 @@ type StaticObservation =
 const countLines = (text: string): number =>
   text.length === 0 ? 0 : text.split(/\r\n|\r|\n/u).length;
 
-const findObservedMethod = (
+const RECONSTRUCTION_LANGUAGE = {
+  "decompiled-csharp": "csharp",
+  "decompiled-il": "il",
+  "semantic-pseudocode": "pseudocode",
+} as const satisfies Record<
+  ManagedReconstructionMethodInput["reconstruction"]["kind"],
+  ManagedReconstructionMethodInput["reconstruction"]["language"]
+>;
+
+const reconstructionInputIssue = (
+  path: readonly (string | number)[],
+  message: string,
+): AnalysisInputError =>
+  new AnalysisInputError("import_managed_reconstruction", {}, [
+    { path, reason: "invalid_value", message },
+  ]);
+
+/** Kind, language, and line range agree before a method is admitted. */
+const reconstructionShapeIssue = (
+  index: number,
+  candidate: ManagedReconstructionMethodInput,
+): AnalysisInputError | undefined => {
+  const {
+    kind,
+    language,
+    start_line: start,
+    end_line: end,
+  } = candidate.reconstruction;
+  const expected = RECONSTRUCTION_LANGUAGE[kind];
+  if (language !== expected)
+    return reconstructionInputIssue(
+      ["methods", index, "reconstruction", "language"],
+      `Reconstruction kind ${kind} requires language ${expected}, but language is ${language}`,
+    );
+  if (start != null && end != null && start > end)
+    return reconstructionInputIssue(
+      ["methods", index, "reconstruction", "end_line"],
+      `Reconstruction end_line ${String(end)} is before start_line ${String(start)}`,
+    );
+  return undefined;
+};
+
+const lockKey = (candidate: ManagedReconstructionMethodInput): string =>
+  `${candidate.token}\u0000${candidate.signature_sha256}\u0000${candidate.normalized_il_sha256 ?? ""}`;
+
+const duplicateLockIssue = (
+  previous: { readonly index: number; readonly text: string },
+  index: number,
+  candidate: ManagedReconstructionMethodInput,
+): AnalysisInputError => {
+  const text =
+    previous.text === candidate.reconstruction.text
+      ? "duplicate lock"
+      : "duplicate lock with different reconstruction text";
+  return reconstructionInputIssue(
+    ["methods", index],
+    `Reconstruction methods[${String(index)}] conflicts with methods[${String(previous.index)}]: ${text} on token ${candidate.token}, signature_sha256, and normalized_il_sha256`,
+  );
+};
+
+/**
+ * The first lock field that disagrees with the static member, or the member
+ * when token, signature, and normalized IL all agree.
+ */
+const resolveObservedMethod = (
   members: ManagedMemberInspection,
   candidate: ManagedReconstructionMethodInput,
-): Member | undefined =>
-  members.methods.find(
+  index: number,
+): Result<Member, AnalysisInputError> => {
+  const sameToken = members.methods.filter(
+    (item) => item.token === candidate.token,
+  );
+  if (sameToken.length === 0)
+    return err(
+      reconstructionInputIssue(
+        ["methods", index, "token"],
+        `Reconstruction method lock field token does not match a static managed member observation`,
+      ),
+    );
+  const sameSignature = sameToken.filter(
+    (item) => item.signature.raw_sha256 === candidate.signature_sha256,
+  );
+  if (sameSignature.length === 0)
+    return err(
+      reconstructionInputIssue(
+        ["methods", index, "signature_sha256"],
+        `Reconstruction method lock field signature_sha256 does not match static member ${candidate.token}`,
+      ),
+    );
+  const observed = sameSignature.find(
     (item) =>
-      item.token === candidate.token &&
-      item.signature.raw_sha256 === candidate.signature_sha256 &&
       item.body.status === "present" &&
       item.body.normalized_il_sha256 !== null &&
       candidate.normalized_il_sha256 !== null &&
       item.body.normalized_il_sha256 === candidate.normalized_il_sha256,
   );
+  if (observed !== undefined) return ok(observed);
+  const body = sameSignature[0]?.body;
+  const detail =
+    body === undefined ||
+    body.status !== "present" ||
+    body.normalized_il_sha256 === null
+      ? `the observed body is ${body?.status ?? "absent"} and has no normalized IL hash`
+      : candidate.normalized_il_sha256 === null
+        ? "the import supplies no normalized IL hash"
+        : "the hash differs from the observed body";
+  return err(
+    reconstructionInputIssue(
+      ["methods", index, "normalized_il_sha256"],
+      `Reconstruction method lock field normalized_il_sha256 does not match static member ${candidate.token}: ${detail}`,
+    ),
+  );
+};
 
 const buildImportedMethod = (
   observed: Member,
@@ -280,16 +380,22 @@ export const resolveManagedReconstructionImport = (
   if (!source.ok) return source;
 
   const methods: ImportedMethod[] = [];
+  const admittedLocks = new Map<
+    string,
+    { readonly index: number; readonly text: string }
+  >();
   for (const [index, candidate] of input.methods.entries()) {
-    const observed = findObservedMethod(source.value.result, candidate);
-    if (observed === undefined) {
-      const message = `Reconstruction method lock ${candidate.token} does not match a static managed member observation`;
-      return err(
-        new AnalysisInputError("import_managed_reconstruction", {}, [
-          { path: ["methods", index], reason: "invalid_value", message },
-        ]),
-      );
-    }
+    const shape = reconstructionShapeIssue(index, candidate);
+    if (shape !== undefined) return err(shape);
+    const observed = resolveObservedMethod(
+      source.value.result,
+      candidate,
+      index,
+    );
+    if (!observed.ok) return observed;
+    const previous = admittedLocks.get(lockKey(candidate));
+    if (previous !== undefined)
+      return err(duplicateLockIssue(previous, index, candidate));
     const textSha256 = sha256Hex(candidate.reconstruction.text);
     if (
       candidate.reconstruction.text_sha256 !== undefined &&
@@ -306,7 +412,11 @@ export const resolveManagedReconstructionImport = (
         ]),
       );
     }
-    methods.push(buildImportedMethod(observed, candidate, textSha256));
+    admittedLocks.set(lockKey(candidate), {
+      index,
+      text: candidate.reconstruction.text,
+    });
+    methods.push(buildImportedMethod(observed.value, candidate, textSha256));
   }
   return ok({
     request: input,

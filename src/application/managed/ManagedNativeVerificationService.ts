@@ -60,6 +60,11 @@ export const verifyManagedNativeBoundariesExecution = (
           "Review the inspection Evidence coverage and limit diagnostics; this operation has no page override, so unresolved declarations must remain unknown.",
       },
       {
+        operation: "inspect_native_exports",
+        rationale:
+          "Read the PE or ELF export table and supply that Evidence as a native observation.",
+      },
+      {
         operation: "analyze_function",
         rationale:
           "Analyze the provider-resolved native function candidate for the declared export.",
