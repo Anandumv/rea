@@ -14,6 +14,8 @@ import {
   schemaMaps,
   schemaLiteralValues,
 } from "./jsonSchemaKeywords.js";
+import { AGENT_BUDGET_OPERATIONS } from "../domain/agentBudgetOperations.js";
+import { agentBudgetDeliverySchema } from "../domain/agentResultBudget.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 import { shareOutputDefinitions } from "./outputSchemaDefinitions.js";
 import {
@@ -69,6 +71,82 @@ const PROPERTY_DESCRIPTIONS: Readonly<Record<string, string>> = {
 };
 
 type JsonSchemaProjection = z.ZodType["~standard"]["jsonSchema"]["input"];
+
+const AGENT_BUDGET_OPERATION_NAMES: ReadonlySet<string> = new Set(
+  AGENT_BUDGET_OPERATIONS,
+);
+
+type StandardValidation = {
+  readonly value?: unknown;
+  readonly issues?: readonly unknown[];
+};
+
+const validationFailed = (result: StandardValidation): boolean =>
+  result.issues !== undefined && result.issues.length > 0;
+
+/**
+ * Accept the operation's own result, or the `{summary, delivery}` object a
+ * budget replacement delivers. The summary is that operation's result; the
+ * delivery facts are not part of its Evidence.
+ */
+const validateAgentBudgetOutput =
+  (
+    validate: (
+      value: unknown,
+    ) => StandardValidation | Promise<StandardValidation>,
+  ) =>
+  async (value: unknown): Promise<StandardValidation> => {
+    const direct = await validate(value);
+    if (!validationFailed(direct)) return direct;
+    if (!isRecord(value) || !("summary" in value) || !("delivery" in value))
+      return direct;
+    const summary = await validate(value.summary);
+    if (validationFailed(summary)) return summary;
+    if (!agentBudgetDeliverySchema.safeParse(value.delivery).success)
+      return direct;
+    return { value };
+  };
+
+/**
+ * Advertise the evidence result and the budget envelope as one object root.
+ * The evidence branch keeps its content-bound id so its internal references
+ * still resolve, and `summary` points at that same schema.
+ */
+const agentBudgetOutputJsonSchema = (
+  evidence: Record<string, unknown>,
+  target: Parameters<JsonSchemaProjection>[0]["target"],
+): Record<string, unknown> => {
+  if (typeof evidence.$id !== "string") return evidence;
+  const delivery = z.toJSONSchema(agentBudgetDeliverySchema, {
+    target,
+    io: "output",
+  });
+  const wrapped = {
+    ...(typeof evidence.$schema === "string"
+      ? { $schema: evidence.$schema }
+      : {}),
+    type: "object",
+    anyOf: [
+      evidence,
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["summary", "delivery"],
+        properties: {
+          summary: { $ref: evidence.$id },
+          delivery,
+        },
+      },
+    ],
+  };
+  return {
+    ...wrapped,
+    $id: `urn:rea:tool-output:sha256:${digestCanonicalValue(
+      { target, schema: wrapped },
+      "Tool output schema",
+    )}`,
+  };
+};
 
 // Contracts are immutable module values. Build each advertised wrapper once so
 // its memoized projection serves every server in the process, not only the
@@ -235,16 +313,23 @@ export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
         );
         // An explicit ID owns the reference base. Relative external references
         // also depend on that base, so leave those projections unchanged.
-        if ("$id" in shared || hasRelativeSchemaReference(shared))
-          return shared;
-        return {
-          ...shared,
-          $id: `urn:rea:tool-output:sha256:${digestCanonicalValue(
-            { target: options.target, schema: shared },
-            "Tool output schema",
-          )}`,
-        };
+        const identified =
+          "$id" in shared || hasRelativeSchemaReference(shared)
+            ? shared
+            : {
+                ...shared,
+                $id: `urn:rea:tool-output:sha256:${digestCanonicalValue(
+                  { target: options.target, schema: shared },
+                  "Tool output schema",
+                )}`,
+              };
+        return AGENT_BUDGET_OPERATION_NAMES.has(contract.name)
+          ? agentBudgetOutputJsonSchema(identified, options.target)
+          : identified;
       },
+      AGENT_BUDGET_OPERATION_NAMES.has(contract.name)
+        ? validateAgentBudgetOutput
+        : undefined,
     ),
   );
 
@@ -420,6 +505,15 @@ const withAdvertisedJsonSchema = <Schema extends z.ZodType>(
   canonical: Schema,
   io: "input" | "output",
   advertise: (project: JsonSchemaProjection) => JsonSchemaProjection,
+  /**
+   * Replace the cloned parser. Budgeted outputs accept their evidence result
+   * and the delivery envelope; every other contract keeps its own parser.
+   */
+  validate?: (
+    validate: (
+      value: unknown,
+    ) => StandardValidation | Promise<StandardValidation>,
+  ) => (value: unknown) => StandardValidation | Promise<StandardValidation>,
 ): Schema => {
   // Zod's input projection drops root metadata when a descendant transforms.
   // Preserve the parser and let the SDK own conversion of everything else.
@@ -430,9 +524,13 @@ const withAdvertisedJsonSchema = <Schema extends z.ZodType>(
     throw new TypeError(
       `Tool ${io} schema does not expose Standard JSON Schema`,
     );
+  const parse = standard.validate.bind(schema) as (
+    value: unknown,
+  ) => StandardValidation | Promise<StandardValidation>;
   Object.defineProperty(schema, "~standard", {
     value: {
       ...standard,
+      ...(validate === undefined ? {} : { validate: validate(parse) }),
       jsonSchema: {
         ...standard.jsonSchema,
         [io]: memoizeByTarget(advertise(project)),

@@ -334,9 +334,13 @@ export class ToolResultDelivery {
             resultBudgetBytes: this.resultBudgetBytes,
           });
     if (budgeted !== undefined) {
-      // The frame check covers the delivery facts added after encoding.
+      // The frame check covers the link and metadata added after encoding.
+      // Delivery itself is inside the encoded value.
       const delivered = this.successResult(
-        budgeted.summary,
+        {
+          summary: budgeted.summary,
+          delivery: budgeted.delivery,
+        } as unknown as JsonValue,
         contract,
         {
           evidence_id: budgeted.summary.evidence_id,
@@ -749,21 +753,14 @@ const overBudgetSummary = (
   };
 };
 
-const agentBudgetDeliveryBlock = (delivery: AgentBudgetDelivery) => ({
-  type: "text" as const,
-  text: JSON.stringify({ delivery }),
-});
-
 /**
- * Upper bound on the wire bytes the delivery facts add: their text block
- * with its separator, and their `_meta` member with its separator.
+ * Upper bound on the wire bytes added after the `{summary, delivery}` value
+ * is encoded: the `_meta` member and, when one read fits, its resource link.
  */
 export const agentBudgetDeliveryBytes = (
   delivery: AgentBudgetDelivery,
   link?: ResourceLink,
 ): number =>
-  Buffer.byteLength(JSON.stringify(agentBudgetDeliveryBlock(delivery))) +
-  1 +
   Buffer.byteLength(
     JSON.stringify({ [AGENT_BUDGET_DELIVERY_META]: delivery }),
   ) +
@@ -771,11 +768,11 @@ export const agentBudgetDeliveryBytes = (
   (link === undefined ? 0 : Buffer.byteLength(JSON.stringify(link)) + 1);
 
 /**
- * Carry the delivery facts beside the summary record: a second text block
- * the model reads, and `_meta` for clients that read structured metadata.
- * A `resource_link` to the complete record follows, for clients that read
- * resources; the cursor in the delivery facts stays the recovery every
- * client can follow. The structured content stays the summary, unchanged.
+ * The encoded result already carries one `{summary, delivery}` object as
+ * both structured content and text. Repeat `delivery` in `_meta` for clients
+ * that read result metadata, and append a resource link when one read can
+ * return the complete record. The cursor inside `delivery` stays the
+ * recovery every client can follow.
  */
 const withAgentBudgetDelivery = (
   result: CallToolResult,
@@ -783,11 +780,7 @@ const withAgentBudgetDelivery = (
   link: ResourceLink | undefined,
 ): CallToolResult => ({
   ...result,
-  content: [
-    ...result.content,
-    agentBudgetDeliveryBlock(delivery),
-    ...(link === undefined ? [] : [link]),
-  ],
+  content: [...result.content, ...(link === undefined ? [] : [link])],
   _meta: { ...result._meta, [AGENT_BUDGET_DELIVERY_META]: delivery },
 });
 

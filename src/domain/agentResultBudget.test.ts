@@ -6,6 +6,8 @@ import {
   MINIMUM_AGENT_RESULT_BUDGET_BYTES,
 } from "./analysisResourceLimits.js";
 import {
+  agentBudgetDelivery,
+  agentBudgetDeliverySchema,
   budgetedSummaryBytes,
   failureEnvelopeBytes,
   currentAgentResultBudget,
@@ -13,6 +15,30 @@ import {
 } from "./agentResultBudget.js";
 import type { JsonValue } from "./jsonValue.js";
 import { runWithAnalysisOperationSnapshot } from "./analysisOperationSnapshot.js";
+
+it("accepts the delivery facts the producer emits", () => {
+  const evidenceId = `ev_${"a".repeat(64)}`;
+  const budget = {
+    bytes: DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+    source: "default" as const,
+  };
+  const retained = agentBudgetDelivery({
+    operation: "inspect_byte_entropy",
+    evidenceId,
+    completeBytes: 100_000,
+    budget,
+    recovery: { kind: "session" },
+  });
+  expect(agentBudgetDeliverySchema.parse(retained)).toEqual(retained);
+  const omitted = agentBudgetDelivery({
+    operation: "inspect_byte_entropy",
+    evidenceId,
+    completeBytes: 100_000,
+    budget,
+    recovery: { kind: "not-retained", reason: "retention is off" },
+  });
+  expect(agentBudgetDeliverySchema.parse(omitted)).toEqual(omitted);
+});
 
 it("resolves the runtime override, then the launch seed, then the default", () => {
   expect(currentAgentResultBudget(undefined)).toEqual({

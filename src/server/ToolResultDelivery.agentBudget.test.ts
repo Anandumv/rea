@@ -1,11 +1,18 @@
 import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it } from "vitest";
 
+import {
+  advertisedOutputJsonSchema,
+  toolOutputSchemaWithMetadata,
+} from "../contracts/toolSchemaMetadata.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
+import { compactAdvertisedOutputSchema } from "../contracts/compactOutputSchema.js";
+import { COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES } from "../contracts/mcpSchemaPresentation.js";
 import { toolContract } from "../contracts/toolContracts.js";
 import {
   AGENT_RESULT_BUDGET_ENVIRONMENT,
@@ -83,7 +90,64 @@ it("counts the delivery facts in the frame check, at the exact boundary", async 
     new EvidenceLedger(),
   );
   expect(unlimited.isError).not.toBe(true);
-  expect(unlimited._meta?.[AGENT_BUDGET_DELIVERY_META]).toBeDefined();
+  const structured = unlimited.structuredContent as {
+    readonly summary: Evidence;
+    readonly delivery: {
+      readonly kind: string;
+      readonly evidence_id: string;
+      readonly complete_bytes: number;
+      readonly retained: string;
+      readonly next?: unknown;
+    };
+  };
+  expect(structured.delivery).toMatchObject({
+    kind: "agent-budget-summary",
+    evidence_id: evidence.evidence_id,
+    retained: "session",
+  });
+  expect(structured.delivery.complete_bytes).toBeGreaterThan(
+    DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+  );
+  expect(structured.delivery.next).toEqual({
+    operation: "inspect_analysis_view",
+    arguments: {
+      source: {
+        kind: "retained-evidence",
+        evidence_id: evidence.evidence_id,
+      },
+      view: { kind: "evidence-json", offset: 0 },
+    },
+  });
+  expect(unlimited.content[0]).toMatchObject({ type: "text" });
+  expect(JSON.parse((unlimited.content[0] as { text: string }).text)).toEqual(
+    unlimited.structuredContent,
+  );
+  expect(unlimited._meta?.[AGENT_BUDGET_DELIVERY_META]).toEqual(
+    structured.delivery,
+  );
+  const accepted = await toolOutputSchemaWithMetadata(contract)[
+    "~standard"
+  ].validate(unlimited.structuredContent);
+  expect(accepted.issues).toBeUndefined();
+  const validate = new Ajv2020({
+    strict: false,
+    validateFormats: false,
+  }).compile(advertisedOutputJsonSchema(contract));
+  expect(validate(unlimited.structuredContent)).toBe(true);
+  expect(validate(structured.summary)).toBe(true);
+  expect(validate(evidence)).toBe(true);
+  const compact = new Ajv2020({
+    strict: false,
+    validateFormats: false,
+  }).compile(
+    compactAdvertisedOutputSchema(
+      advertisedOutputJsonSchema(contract),
+      COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
+    ).schema,
+  );
+  expect(compact(unlimited.structuredContent)).toBe(true);
+  expect(compact(structured.summary)).toBe(true);
+  expect(compact(evidence)).toBe(true);
   // Frames near the summary's size are far below the complete record, so
   // they carry no resource link: measure the response without it.
   expect(unlimited.content.at(-1)?.type).toBe("resource_link");
@@ -275,10 +339,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
   );
   const escapedResult = deliver(escaped, evidence, new EvidenceLedger());
   expect(escapedResult.isError).not.toBe(true);
-  expect(escapedResult.content.map(({ type }) => type)).toEqual([
-    "text",
-    "text",
-  ]);
+  expect(escapedResult.content.map(({ type }) => type)).toEqual(["text"]);
   // REA's single-string limit bounds a read as well as its bytes.
   expect(retainedEvidenceReadFits(evidence, 64 * 1024 * 1024)).toBe(true);
   expect(
@@ -290,7 +351,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
   const narrow = new ToolResultDelivery(completeBytes);
   const unlinked = deliver(narrow, evidence, new EvidenceLedger());
   expect(unlinked.isError).not.toBe(true);
-  expect(unlinked.content.map(({ type }) => type)).toEqual(["text", "text"]);
+  expect(unlinked.content.map(({ type }) => type)).toEqual(["text"]);
   expect(() =>
     readRetainedEvidenceResource(
       uri,

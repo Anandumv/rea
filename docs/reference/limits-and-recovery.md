@@ -442,12 +442,17 @@ not, the work is never refused or truncated:
 
 - MCP retains the complete Evidence in the session and returns the
   operation's summary view, the same record `detail: "summary"` returns, so
-  its identity holds wherever a summary is accepted. The delivery facts
-  travel beside it, in a second text block `{"delivery": …}` and in
-  `_meta["rea/agent-budget-delivery"]`: `budget_bytes`, `budget_source`, the
-  range, `complete_bytes`, `estimated_complete_tokens`, `evidence_id`,
-  `retained`, `next` (the exact `inspect_analysis_view` call that pages the
-  complete record) and a `note` with the recovery.
+  its identity holds wherever a summary is accepted. The tool result is one
+  object, `{summary, delivery}`, in both `structuredContent` and the text
+  content. `summary` is that summary Evidence. `delivery` carries
+  `budget_bytes`, `budget_source`, the range, `complete_bytes`,
+  `estimated_complete_tokens`, `evidence_id`, `retained`, `next` (the exact
+  `inspect_analysis_view` call that pages the complete record) and a `note`
+  with the recovery. A client that forwards only structured content still
+  sees that the record is a summary, how large the complete Evidence is,
+  where it was retained, and the call that reads it. The same `delivery`
+  object is repeated at `_meta["rea/agent-budget-delivery"]` for clients
+  that read result metadata.
 - `inspect_analysis_view` with view
   `{kind: "evidence-json", offset, limit}` pages the exact JSON text of the
   retained record in UTF-16 code units. It is the recovery every client can

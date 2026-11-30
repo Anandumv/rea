@@ -8,6 +8,7 @@ import {
   MINIMUM_CLI_RETAINED_EVIDENCE_BYTES,
 } from "./analysisResourceLimits.js";
 import { currentAnalysisSettingOverride } from "./analysisOperationSnapshot.js";
+import { prefixedDigestSchema } from "./digests.js";
 import type { JsonValue } from "./jsonValue.js";
 import { jsonValueByteLength } from "./jsonValueByteLength.js";
 
@@ -179,7 +180,7 @@ export type AgentBudgetRecovery =
 
 /**
  * Delivery facts for a result replaced by its summary. They describe the
- * delivery, not the analysis, so they travel beside the summary record and
+ * delivery, not the analysis, so they sit beside the summary record and
  * never change its identity.
  */
 export interface AgentBudgetDelivery {
@@ -218,6 +219,43 @@ export interface AgentBudgetDelivery {
 
 /** Placeholder for the caller's choice of a new bundle path. */
 export const EVIDENCE_OUTPUT_PLACEHOLDER = "<new-bundle-path>";
+
+/** The delivery facts a producer emits; the structured result carries this object. */
+export const agentBudgetDeliverySchema = z.strictObject({
+  kind: z.literal("agent-budget-summary"),
+  setting: z.literal(AGENT_RESULT_BUDGET_SETTING),
+  budget_bytes: z.number().int().nonnegative(),
+  budget_source: z.enum(["default", "setting", "runtime"]),
+  budget_minimum: z.number().int().nonnegative(),
+  budget_maximum: z.number().int().positive(),
+  complete_bytes: z.number().int().nonnegative(),
+  estimated_complete_tokens: z.number().int().nonnegative(),
+  evidence_id: prefixedDigestSchema("ev"),
+  retained: z.enum(["session", "evidence-file", "cache-file", "not-retained"]),
+  next: z
+    .strictObject({
+      operation: z.literal("inspect_analysis_view"),
+      arguments: z.strictObject({
+        source: z.record(z.string(), z.string()),
+        view: z.strictObject({
+          kind: z.literal("evidence-json"),
+          offset: z.literal(0),
+        }),
+      }),
+    })
+    .exactOptional(),
+  rerun: z
+    .strictObject({
+      complete: z.tuple([z.literal("--detail"), z.literal("complete")]),
+      retained: z.tuple([
+        z.literal("--evidence_output"),
+        z.literal(EVIDENCE_OUTPUT_PLACEHOLDER),
+      ]),
+    })
+    .exactOptional(),
+  retention_failure: z.string().exactOptional(),
+  note: z.string().min(1),
+});
 
 const RERUN_ARGUMENTS: NonNullable<AgentBudgetDelivery["rerun"]> = {
   complete: ["--detail", "complete"],

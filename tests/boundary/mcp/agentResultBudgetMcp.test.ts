@@ -88,24 +88,26 @@ type Link = {
 };
 
 /**
- * The delivery facts block that follows the summary's own text block, and
- * the resource link to the complete record after it.
+ * Delivery facts from the structured result. The text block is that same
+ * object, so a client that keeps only one channel still sees them. The
+ * resource link to the complete record follows the text.
  */
 const deliveryOf = (result: {
   readonly content?: unknown;
+  readonly structuredContent?: unknown;
   readonly _meta?: Record<string, unknown> | undefined;
 }): Delivery & { readonly link: Link } => {
   const blocks = result.content as { type: string; text: string }[];
-  expect(blocks.map(({ type }) => type)).toEqual([
-    "text",
-    "text",
-    "resource_link",
-  ]);
-  const { delivery } = JSON.parse(blocks[1]!.text) as {
+  expect(blocks.map(({ type }) => type)).toEqual(["text", "resource_link"]);
+  const structured = result.structuredContent as {
+    readonly summary: unknown;
     readonly delivery: Delivery;
   };
-  expect(result._meta?.[AGENT_BUDGET_DELIVERY_META]).toEqual(delivery);
-  return { ...delivery, link: blocks[2] as unknown as Link };
+  expect(JSON.parse(blocks[0]!.text)).toEqual(structured);
+  expect(result._meta?.[AGENT_BUDGET_DELIVERY_META]).toEqual(
+    structured.delivery,
+  );
+  return { ...structured.delivery, link: blocks[1] as unknown as Link };
 };
 
 type EvidenceJsonPage = {
@@ -153,7 +155,9 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
   expect(textBytes(delivered.content)).toBeLessThanOrEqual(
     DEFAULT_AGENT_RESULT_BUDGET_BYTES,
   );
-  const summary = parseEvidence(delivered.structuredContent);
+  const summary = parseEvidence(
+    (delivered.structuredContent as { summary: unknown }).summary,
+  );
   expect(summary.operation).toBe("inspect_analysis_view");
   const view = summary.normalized_result as {
     readonly kind: string;
@@ -368,9 +372,10 @@ it("budgets tools whose SDK schema defers validation to the application", async 
     arguments: target,
   });
   expect(budgeted.isError).not.toBe(true);
-  expect(parseEvidence(budgeted.structuredContent).operation).toBe(
-    "inspect_analysis_view",
-  );
+  expect(
+    parseEvidence((budgeted.structuredContent as { summary: unknown }).summary)
+      .operation,
+  ).toBe("inspect_analysis_view");
   expect(deliveryOf(budgeted)).toMatchObject({
     budget_bytes: MINIMUM_AGENT_RESULT_BUDGET_BYTES,
     evidence_id: parseEvidence(complete.structuredContent).evidence_id,
