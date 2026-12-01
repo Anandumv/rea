@@ -66,6 +66,35 @@ export const hasZipSignature = (bytes: Uint8Array): boolean =>
     signature.every((byte, index) => bytes[index] === byte),
   );
 
+/**
+ * Refusal for a ZIP entry budget.
+ *
+ * `declared` is the entry total the end record already resolved. `seen` is
+ * only how far enumeration got, so it is a lower bound, not that total. A
+ * declared total at or below `maximum` is not a requirement: it would not
+ * admit the entries already read.
+ */
+export const zipEntryBudgetRefusal = (
+  subject: string,
+  declared: number | undefined,
+  seen: number,
+  maximum: number,
+): { readonly detail: string; readonly required?: number } => {
+  const required =
+    declared !== undefined &&
+    Number.isSafeInteger(declared) &&
+    declared > maximum
+      ? declared
+      : undefined;
+  return {
+    detail:
+      required === undefined
+        ? `${subject} has at least ${String(seen)} entries, above the ${String(maximum)}-entry budget.`
+        : `${subject} declares ${String(required)} entries, above the ${String(maximum)}-entry budget.`,
+    ...(required === undefined ? {} : { required }),
+  };
+};
+
 /** Positional read of at most `length` bytes; a short result means end of file. */
 export type PositionalRead = (
   position: number,

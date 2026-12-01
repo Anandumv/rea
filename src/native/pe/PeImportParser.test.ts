@@ -675,6 +675,43 @@ it("fails closed when the DLL budget is exhausted", async () => {
   );
 });
 
+it("reports an exhausted import budget as a lower bound, not a declared total", async () => {
+  const functions = Array.from({ length: 8 }, (_, index) => ({
+    name: `F${String(index)}`,
+  }));
+  const bytes = peImportImage({
+    dlls: [
+      { name: "A.dll", functions },
+      { name: "B.dll", functions: [{ name: "b" }] },
+      { name: "C.dll", functions: [{ name: "c" }] },
+      { name: "D.dll", functions: [{ name: "d" }] },
+    ],
+  });
+  const refused = (budget: {
+    readonly max_functions?: number;
+    readonly max_dlls?: number;
+  }) =>
+    parse(
+      bytes,
+      inspectPeImportsInputSchema.parse({
+        path: "/artifacts/app.exe",
+        ...budget,
+      }),
+    );
+  await expect(refused({ max_functions: 2 })).rejects.toThrow(
+    "Import inventory has at least 3 functions, above the 2-entry function allowance",
+  );
+  await expect(refused({ max_functions: 3 })).rejects.toThrow(
+    "Import inventory has at least 4 functions, above the 3-entry function allowance",
+  );
+  await expect(refused({ max_dlls: 1 })).rejects.toThrow(
+    "Import inventory has at least 2 descriptors, above the 1-entry DLL allowance",
+  );
+  await expect(refused({ max_dlls: 2 })).rejects.toThrow(
+    "Import inventory has at least 3 descriptors, above the 2-entry DLL allowance",
+  );
+});
+
 it("fails closed when the function budget is exhausted", async () => {
   const bytes = peImportImage({
     dlls: [

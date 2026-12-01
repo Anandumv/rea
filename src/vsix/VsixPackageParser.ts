@@ -36,7 +36,10 @@ import {
 import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipEntryBudgetRefusal,
+} from "../domain/zipPackageFormat.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
@@ -832,22 +835,34 @@ export const parseVsixPackage = async (
   const reader = new ZipReader(new Uint8ArrayReader(bytes), ZIP_READER_OPTIONS);
   const limitations: string[] = [...BASE_LIMITATIONS];
   try {
+    // Stop at the budget instead of materializing every member. The entry
+    // total is the one the end record declared; the stopping counter is only
+    // a lower bound when that total is unknown.
     const entries: Entry[] = [];
+    let declaredEntries: number | undefined;
     try {
       for await (const entry of reader.getEntriesGenerator({
         decodeText: decodeZipEntryText,
+        onprogress(_progress, total) {
+          if (Number.isSafeInteger(total)) declaredEntries = total;
+        },
         ...(signal === undefined ? {} : { signal }),
       })) {
-        if (entries.length >= input.max_entries)
-          throw decodeLimit(
-            VSIX_PACKAGE_FORMAT,
-            `VS Code extension ZIP exceeds the ${String(input.max_entries)}-entry budget.`,
-            {
-              name: "max_entries",
-              maximum: input.max_entries,
-              required: entries.length + 1,
-            },
+        if (entries.length >= input.max_entries) {
+          const refusal = zipEntryBudgetRefusal(
+            "VS Code extension ZIP",
+            declaredEntries,
+            entries.length + 1,
+            input.max_entries,
           );
+          throw decodeLimit(VSIX_PACKAGE_FORMAT, refusal.detail, {
+            name: "max_entries",
+            maximum: input.max_entries,
+            ...(refusal.required === undefined
+              ? {}
+              : { required: refusal.required }),
+          });
+        }
         entries.push(entry);
       }
     } catch (cause: unknown) {

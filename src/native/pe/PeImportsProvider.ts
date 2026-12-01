@@ -87,7 +87,7 @@ export class PeImportsProvider implements PeImportsPort {
   }
 }
 
-/** The control of each parser allowance; running counts know only the budget. */
+/** The control of each parser allowance. A running count is a lower bound, not a declared total. */
 const IMPORT_CONTROLS = {
   dlls: "max_dlls",
   functions: "max_functions",

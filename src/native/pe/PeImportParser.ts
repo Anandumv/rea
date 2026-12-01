@@ -71,12 +71,14 @@ const peImportLimit = (
 
 const hex = (value: bigint | number): string => `0x${value.toString(16)}`;
 
+// Descriptor and thunk lists end at a null word, so the count that crossed
+// the budget is a lower bound. It is not a total the image declared.
 const dllBudget = (count: number, max: number): void => {
   if (count > max)
     throw peImportLimit(
       "dlls",
       max,
-      `Import inventory declares ${String(count)} descriptors, above the ${String(max)}-entry DLL allowance`,
+      `Import inventory has at least ${String(count)} descriptors, above the ${String(max)}-entry DLL allowance`,
     );
 };
 
@@ -85,7 +87,7 @@ const functionBudget = (count: number, max: number): void => {
     throw peImportLimit(
       "functions",
       max,
-      `Import inventory declares ${String(count)} functions, above the ${String(max)}-entry function allowance`,
+      `Import inventory has at least ${String(count)} functions, above the ${String(max)}-entry function allowance`,
     );
 };
 

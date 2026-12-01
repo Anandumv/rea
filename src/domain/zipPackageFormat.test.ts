@@ -1,7 +1,25 @@
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
 
-import { hasTrailingZipArchive } from "./zipPackageFormat.js";
+import {
+  hasTrailingZipArchive,
+  zipEntryBudgetRefusal,
+} from "./zipPackageFormat.js";
+
+it("reports a declared ZIP entry total and withholds a count that is only a lower bound", () => {
+  expect(zipEntryBudgetRefusal("NuGet package ZIP", 25, 3, 2)).toEqual({
+    detail: "NuGet package ZIP declares 25 entries, above the 2-entry budget.",
+    required: 25,
+  });
+  expect(zipEntryBudgetRefusal("NuGet package ZIP", undefined, 3, 2)).toEqual({
+    detail:
+      "NuGet package ZIP has at least 3 entries, above the 2-entry budget.",
+  });
+  expect(zipEntryBudgetRefusal("NuGet package ZIP", 2, 3, 2)).toEqual({
+    detail:
+      "NuGet package ZIP has at least 3 entries, above the 2-entry budget.",
+  });
+});
 
 it("requires the first trailing ZIP directory record and its local header to fit their regions", async () => {
   const writer = new ZipWriter(new Uint8ArrayWriter());

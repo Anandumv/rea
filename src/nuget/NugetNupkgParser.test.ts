@@ -358,6 +358,15 @@ it.each([
   },
 );
 
+/** Classic end-record total. The fixture is not Zip64, so this field is the count. */
+const classicZipEntryTotal = (bytes: Uint8Array): number => {
+  const view = Buffer.from(bytes);
+  const total = view.readUInt16LE(view.length - 22 + 10);
+  expect(view.readUInt16LE(view.length - 22 + 8)).toBe(total);
+  expect(total).not.toBe(0xffff);
+  return total;
+};
+
 it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => {
   const bytes = await nugetNupkgFixture({
     extraMembers: Object.fromEntries(
@@ -367,6 +376,8 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       ]),
     ),
   });
+  const total = classicZipEntryTotal(bytes);
+  expect(total).toBeGreaterThan(3);
   const original = ZipReader.prototype.getEntriesGenerator;
   let yielded = 0;
   const enumeration = vi
@@ -388,12 +399,73 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       constructor: ParseFailureError,
       failure: {
         kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: 3 },
+        detail: `NuGet package ZIP declares ${String(total)} entries, above the 2-entry budget.`,
+        limit: { name: "max_entries", maximum: 2, required: total },
       },
     });
     expect(yielded).toBe(3);
+    yielded = 0;
+    await expect(
+      parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), {
+        ...defaults,
+        max_entries: total - 1,
+      }),
+    ).rejects.toMatchObject({
+      failure: {
+        kind: "limit",
+        limit: { name: "max_entries", maximum: total - 1, required: total },
+      },
+    });
+    expect(yielded).toBe(total);
   } finally {
     enumeration.mockRestore();
+  }
+  const admitted = await parseNugetNupkg(
+    bufferByteSource(bytes),
+    artifactOf(bytes),
+    { ...defaults, max_entries: total },
+  );
+  expect(admitted.coverage.status).toBe("complete");
+});
+
+it("reports a Zip64 entry total instead of the classic sentinel or the stopping count", async () => {
+  const writer = new ZipWriter(new Uint8ArrayWriter(), { zip64: true });
+  for (let index = 0; index < 8; index += 1)
+    await writer.add(`f${String(index)}.txt`, new TextReader("x"));
+  const bytes = await writer.close();
+  expect(Buffer.from(bytes).readUInt16LE(bytes.length - 22 + 10)).toBe(0xffff);
+  const root = await createTestTempDirectory("rea-nupkg-zip64-entries-");
+  const path = join(root, "wide.nupkg");
+  await writeFile(path, bytes);
+  const provider = new NugetNupkgProvider();
+  try {
+    const refusedAt = async (max_entries: number) => {
+      const result = await provider.inspect(
+        inspectNugetNupkgInputSchema.parse({ path, max_entries }),
+      );
+      if (result.ok) throw new Error("expected the entry budget");
+      return projectAnalysisError(result.error);
+    };
+    const low = await refusedAt(2);
+    const next = await refusedAt(3);
+    expect(low).toMatchObject({
+      details: {
+        reported_limits: { boundary: "max_entries", maximum: 2, required: 8 },
+        limit: { parameter: "max_entries", required_value: 8 },
+        refusal: { required_value: 8 },
+      },
+    });
+    expect(next.details?.reported_limits).toMatchObject({
+      maximum: 3,
+      required: 8,
+    });
+    expect(low.remediation?.action).toContain("at least 8");
+    const admitted = await provider.inspect(
+      inspectNugetNupkgInputSchema.parse({ path, max_entries: 8 }),
+    );
+    expect(admitted.ok).toBe(true);
+  } finally {
+    await provider.close();
   }
 });
 

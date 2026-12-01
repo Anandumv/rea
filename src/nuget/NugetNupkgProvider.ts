@@ -34,9 +34,10 @@ const OPERATION = "inspect_nuget_nupkg";
 
 /**
  * The typed limit of an exhausted per-call budget, so the shared refusal
- * owner states the recovery. An early-stop read measures only a lower bound
- * of the requirement, so it is reported as `required_value` only when even
- * that bound exceeds the control's maximum: raising the budget cannot help.
+ * owner states the recovery. `max_entries` carries the end record's declared
+ * total, the value that admits the archive. An early-stop byte read measures
+ * only a lower bound, so that bound is `required_value` only when it exceeds
+ * the control's maximum and raising the budget cannot help.
  */
 const budgetRecovery = (
   parameter: NugetNupkgBudget,
@@ -46,7 +47,8 @@ const budgetRecovery = (
   limit: {
     ...nugetNupkgBudgetLimit(parameter, selected),
     ...(typeof required === "number" &&
-    required > NUGET_NUPKG_BUDGETS[parameter].maximum
+    (parameter === "max_entries" ||
+      required > NUGET_NUPKG_BUDGETS[parameter].maximum)
       ? { required_value: required }
       : {}),
   },

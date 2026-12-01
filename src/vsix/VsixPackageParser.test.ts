@@ -709,6 +709,15 @@ it.each([
   },
 );
 
+/** Classic end-record total. The fixture is not Zip64, so this field is the count. */
+const classicZipEntryTotal = (bytes: Uint8Array): number => {
+  const view = Buffer.from(bytes);
+  const total = view.readUInt16LE(view.length - 22 + 10);
+  expect(view.readUInt16LE(view.length - 22 + 8)).toBe(total);
+  expect(total).not.toBe(0xffff);
+  return total;
+};
+
 it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => {
   const bytes = await vsixPackageFixture({
     extraMembers: Object.fromEntries(
@@ -718,6 +727,8 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       ]),
     ),
   });
+  const total = classicZipEntryTotal(bytes);
+  expect(total).toBeGreaterThan(3);
   const original = ZipReader.prototype.getEntriesGenerator;
   let yielded = 0;
   const enumeration = vi
@@ -739,12 +750,62 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       constructor: ParseFailureError,
       failure: {
         kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: 3 },
+        detail: `VS Code extension ZIP declares ${String(total)} entries, above the 2-entry budget.`,
+        limit: { name: "max_entries", maximum: 2, required: total },
       },
     });
     expect(yielded).toBe(3);
+    yielded = 0;
+    await expect(
+      parseVsixPackage(bytes, artifactOf(bytes), {
+        ...defaults,
+        max_entries: 3,
+      }),
+    ).rejects.toMatchObject({
+      failure: {
+        kind: "limit",
+        limit: { name: "max_entries", maximum: 3, required: total },
+      },
+    });
+    expect(yielded).toBe(4);
   } finally {
     enumeration.mockRestore();
+  }
+});
+
+it("reports the declared entry total as the max_entries requirement", async () => {
+  const bytes = await vsixPackageFixture();
+  const total = classicZipEntryTotal(bytes);
+  const root = await createTestTempDirectory("rea-vsix-entry-total-");
+  const path = join(root, "demo.hello.vsix");
+  await writeFile(path, bytes);
+  const provider = new VsixPackageProvider();
+  try {
+    const result = await provider.inspect(
+      inspectVsixPackageInputSchema.parse({ path, max_entries: 1 }),
+    );
+    if (result.ok) throw new Error("expected the entry budget");
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      details: {
+        reported_limits: {
+          boundary: "max_entries",
+          maximum: 1,
+          required: total,
+        },
+        limit: { parameter: "max_entries", required_value: total },
+        refusal: { required_value: total },
+      },
+    });
+    expect(projected.remediation?.action).toContain(
+      `at least ${String(total)}`,
+    );
+    const admitted = await provider.inspect(
+      inspectVsixPackageInputSchema.parse({ path, max_entries: total }),
+    );
+    expect(admitted.ok).toBe(true);
+  } finally {
+    await provider.close();
   }
 });
 

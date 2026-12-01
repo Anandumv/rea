@@ -226,7 +226,13 @@ mcpTest(
     try {
       const root = await createTestTempDirectory("rea-vsix-mcp-limit-");
       const path = join(root, "demo.hello.vsix");
-      await writeFile(path, await vsixPackageFixture());
+      const packageBytes = Buffer.from(await vsixPackageFixture());
+      const declaredEntries = packageBytes.readUInt16LE(
+        packageBytes.length - 22 + 10,
+      );
+      expect(declaredEntries).toBeGreaterThan(2);
+      expect(declaredEntries).not.toBe(0xffff);
+      await writeFile(path, packageBytes);
       const response = await client.callTool({
         name: "inspect_vsix_package",
         arguments: { path, max_entries: 1 },
@@ -240,7 +246,7 @@ mcpTest(
           reported_limits: {
             boundary: "max_entries",
             maximum: 1,
-            required: 2,
+            required: declaredEntries,
           },
           limit: {
             control_kind: "parameter",
@@ -248,11 +254,14 @@ mcpTest(
             effective_value: 1,
             unit: "count",
             applies_at: "next_call",
+            required_value: declaredEntries,
           },
+          refusal: { required_value: declaredEntries },
         },
       });
-      expect(error.details?.limit).not.toHaveProperty("required_value");
-      expect(error.details?.refusal).not.toHaveProperty("required_value");
+      expect(error.remediation?.action).toContain(
+        `at least ${String(declaredEntries)}`,
+      );
     } finally {
       await session.close();
     }
