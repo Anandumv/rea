@@ -105,6 +105,9 @@ const expectPeInputFailuresAcrossAdapters = async (input: {
 };
 
 const contract = toolContract("inspect_pe_resources");
+const completePeResourcesEvidenceSchema = contract.outputSchema.safeExtend({
+  normalized_result: peResourcesSchema,
+});
 
 const expectPeResourceNameExtentsAcrossAdapters = async (
   cli: TestCli,
@@ -222,7 +225,7 @@ const expectPeWordAlignedRecordsAcrossAdapters = async (input: {
       arguments: ["inspect-pe-resources", path, "--json"],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = contract.outputSchema.parse(result.json);
+    const evidence = completePeResourcesEvidenceSchema.parse(result.json);
     const report = peResourcesSchema.parse(evidence.normalized_result);
     expect(report.coverage).toMatchObject({ status: "complete", resources: 1 });
     expect(report.resources[0]?.data_entry_location).toEqual({
@@ -235,7 +238,8 @@ const expectPeWordAlignedRecordsAcrossAdapters = async (input: {
     const response = await call({ path });
     expect(response.isError).not.toBe(true);
     expect(
-      contract.outputSchema.parse(response.structuredContent).normalized_result,
+      completePeResourcesEvidenceSchema.parse(response.structuredContent)
+        .normalized_result,
     ).toEqual(evidence.normalized_result);
     expect((await readFile(path)).equals(fixture.bytes)).toBe(true);
   }
@@ -280,10 +284,12 @@ const expectPeMappingOwnershipAcrossAdapters = async (
       arguments: ["inspect-pe-resources", path, "--json"],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = contract.outputSchema.parse(result.json);
+    const evidence = completePeResourcesEvidenceSchema.parse(result.json);
     const response = await call({ path });
     expect(response.isError).not.toBe(true);
-    const mcp = contract.outputSchema.parse(response.structuredContent);
+    const mcp = completePeResourcesEvidenceSchema.parse(
+      response.structuredContent,
+    );
     expect(mcp.subject).toEqual(evidence.subject);
     expect(mcp.evidence_id).toBe(evidence.evidence_id);
     expect(mcp.normalized_result).toEqual(evidence.normalized_result);
@@ -315,7 +321,7 @@ const expectPeInventoriesAcrossAdapters = async (
       freshProcess: true,
     });
     expect(result.exitCode).toBe(0);
-    const evidence = contract.outputSchema.parse(result.json);
+    const evidence = completePeResourcesEvidenceSchema.parse(result.json);
     const report = peResourcesSchema.parse(evidence.normalized_result);
     expect(evidence.subject?.identity).toMatchObject({
       sha256: createHash("sha256").update(fixture.bytes).digest("hex"),
@@ -356,15 +362,18 @@ const expectPeInventoriesAcrossAdapters = async (
     ]);
     const response = await call({ path });
     expect(response.isError).not.toBe(true);
-    const mcp = contract.outputSchema.parse(response.structuredContent);
+    const mcp = completePeResourcesEvidenceSchema.parse(
+      response.structuredContent,
+    );
     expect(mcp.subject).toEqual(evidence.subject);
     expect(mcp.evidence_id).toBe(evidence.evidence_id);
     expect(mcp.normalized_result).toEqual(evidence.normalized_result);
     const text = response.content.find(({ type }) => type === "text");
     if (text?.type !== "text") throw new Error("Missing MCP text Evidence");
-    expect(contract.outputSchema.parse(JSON.parse(text.text)).evidence_id).toBe(
-      evidence.evidence_id,
-    );
+    expect(
+      completePeResourcesEvidenceSchema.parse(JSON.parse(text.text))
+        .evidence_id,
+    ).toBe(evidence.evidence_id);
     expect(Buffer.compare(await readFile(path), fixture.bytes)).toBe(0);
   }
 };
@@ -401,10 +410,12 @@ const expectPeEmptyBranchesAcrossAdapters = async (
       arguments: ["inspect-pe-resources", path, "--json"],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = contract.outputSchema.parse(result.json);
+    const evidence = completePeResourcesEvidenceSchema.parse(result.json);
     const response = await call({ path });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const mcp = contract.outputSchema.parse(response.structuredContent);
+    const mcp = completePeResourcesEvidenceSchema.parse(
+      response.structuredContent,
+    );
     expect(mcp.normalized_result).toEqual(evidence.normalized_result);
     expect(mcp.evidence_id).toBe(evidence.evidence_id);
     const report = peResourcesSchema.parse(evidence.normalized_result);
@@ -531,7 +542,8 @@ cliTest(
     const empty = await call({ path });
     expect(empty.isError).not.toBe(true);
     expect(
-      contract.outputSchema.parse(empty.structuredContent).normalized_result,
+      completePeResourcesEvidenceSchema.parse(empty.structuredContent)
+        .normalized_result,
     ).toMatchObject({
       directory: null,
       directories: [],

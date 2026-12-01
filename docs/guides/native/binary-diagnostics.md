@@ -334,8 +334,16 @@ ranges, defaults to 64 MiB (maximum 512 MiB); `max_entries` defaults to
 Metadata is bounded to 8 MiB; exceeding any budget fails without truncation.
 Parser refusals report the exhausted limit and enforced maximum in
 `details.reported_limits`.
-Large Evidence envelopes may require a caller-configured MCP transport receive
-buffer because envelope copies add overhead. Requests honor cancellation during
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary of image identity, the resource directory, coverage
+and row counts otherwise. `detail: "complete"` always returns the complete
+inventory inline; that envelope may require a caller-configured MCP transport
+receive buffer because envelope copies add overhead. The CLI accepts
+`--detail summary --evidence_output /absolute/path/resources.json` to save the
+complete Evidence and print the summary. `inspect_analysis_view` kind
+`evidence-json` pages the complete record without rereading the image.
+Requests honor cancellation during
 snapshot reading, directory traversal and payload hashing. The operation reads
 regular files only and rejects symbolic links.
 

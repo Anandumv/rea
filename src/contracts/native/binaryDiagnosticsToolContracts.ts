@@ -8,6 +8,8 @@ import { espNvsSummaryViewResultSchema } from "../../domain/analysisView/summary
 import { firmwareVectorTableSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/firmwareVectorTableSummarySchema.js";
 import { elfDependenciesSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/elfDependenciesSummarySchema.js";
 import { nativeExportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/nativeExportsSummarySchema.js";
+import { peImportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peImportsSummarySchema.js";
+import { peResourcesSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peResourcesSummarySchema.js";
 import {
   peLoadConfigSchema,
   inspectPeLoadConfigInputSchema,
@@ -120,6 +122,13 @@ export const inspectBinaryLayoutRequestSchema =
 
 export const inspectNativeExportsRequestSchema =
   inspectNativeExportsInputSchema.extend({ detail: analysisDetailSchema });
+
+export const inspectPeImportsRequestSchema = inspectPeImportsInputSchema.extend(
+  { detail: analysisDetailSchema },
+);
+
+export const inspectPeResourcesRequestSchema =
+  inspectPeResourcesInputSchema.extend({ detail: analysisDetailSchema });
 
 export const inspectElfDependenciesRequestSchema =
   inspectElfDependenciesInputSchema.extend({ detail: analysisDetailSchema });
@@ -472,9 +481,12 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_imports", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect local PE32/PE32+ standard and delay-load imports without execution. Returns DLL/named/ordinal imports, ILT/IAT RVAs, descriptors and a pefile-compatible standard-table import hash only when its row sequence is complete and comparable. Missing declarations do not establish no API use; loaded IAT, bound snapshots and forward resolution remain unknown. Unreadable names/thunks or missing tables yield partial coverage; malformed headers or exhausted budgets fail. No Windows SDK or disassembler required.",
-    inputSchema: inspectPeImportsInputSchema,
-    outputSchema: evidenceResultOf(peImportsSchema),
+      "Inspect local PE32/PE32+ standard and delay-load imports without execution. Returns DLL/named/ordinal imports, ILT/IAT RVAs, descriptors and a pefile-compatible standard-table import hash only when its row sequence is complete and comparable. Missing declarations do not establish no API use; loaded IAT, bound snapshots and forward resolution remain unknown. Unreadable names/thunks or missing tables yield partial coverage; malformed headers or exhausted budgets fail. No Windows SDK or disassembler required. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary of image identity, directories, imphash, coverage and row counts; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectPeImportsRequestSchema,
+    outputSchema: analysisDetailOutputSchemaOf(
+      peImportsSchema,
+      peImportsSummaryViewResultSchema,
+    ),
     examples: [
       {
         title: "Inspect PE import and delay-load identities",
@@ -506,9 +518,12 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_resources", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect a local PE32/PE32+ resource tree without execution: type/name/language identities, empty branches, UTF-16 names, payload RVA/file ranges/digests and static group-icon candidates. Language fallback, image decoding and actual UI loading remain unknown. Malformed/ambiguous mappings, non-identical overlaps or exhausted budgets fail without partial success. No Windows SDK or disassembler required.",
-    inputSchema: inspectPeResourcesInputSchema,
-    outputSchema: evidenceResultOf(peResourcesSchema),
+      "Inspect a local PE32/PE32+ resource tree without execution: type/name/language identities, empty branches, UTF-16 names, payload RVA/file ranges/digests and static group-icon candidates. Language fallback, image decoding and actual UI loading remain unknown. Malformed/ambiguous mappings, non-identical overlaps or exhausted budgets fail without partial success. No Windows SDK or disassembler required. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary of image identity, the resource directory, coverage and row counts; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectPeResourcesRequestSchema,
+    outputSchema: analysisDetailOutputSchemaOf(
+      peResourcesSchema,
+      peResourcesSummaryViewResultSchema,
+    ),
     examples: [
       {
         title: "Inspect PE resource identities and icon relationships",

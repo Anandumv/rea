@@ -159,6 +159,9 @@ mcpTest(
     type Operation = () => Promise<never>;
     type Devicetree = NonNullable<ContractToolBindings["inspect_devicetree"]>;
     type PeImports = NonNullable<ContractToolBindings["inspect_pe_imports"]>;
+    type PeCertificates = NonNullable<
+      ContractToolBindings["inspect_pe_certificates"]
+    >;
     expectTypeOf<{
       admission: "application";
       summary: Operation;
@@ -171,7 +174,16 @@ mcpTest(
     expectTypeOf<{
       admission: "sdk";
       summary: Operation;
+    }>().toExtend<PeImports>();
+    expectTypeOf<{
+      admission: "sdk";
+      run: Operation;
+      summary: Operation;
     }>().not.toExtend<PeImports>();
+    expectTypeOf<{
+      admission: "sdk";
+      summary: Operation;
+    }>().not.toExtend<PeCertificates>();
     expectTypeOf<{
       admission: "sdk";
       session: never;

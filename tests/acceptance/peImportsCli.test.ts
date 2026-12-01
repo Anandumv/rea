@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
+import { peImportsSchema } from "../../src/domain/native/peImports.js";
 import {
   peImportImage,
   peImportFixtureOffset,
@@ -14,6 +15,12 @@ import {
 } from "../fixtures/binaryDiagnostics/peImports.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+
+const completePeImportsEvidenceSchema = toolContract(
+  "inspect_pe_imports",
+).outputSchema.safeExtend({
+  normalized_result: peImportsSchema,
+});
 
 for (const bits of [32, 64] as const) {
   cliTest(
@@ -32,9 +39,7 @@ for (const bits of [32, 64] as const) {
       expect(response.isError).not.toBe(true);
       for (const value of [result.json, response.structuredContent]) {
         const report =
-          toolContract("inspect_pe_imports").outputSchema.parse(
-            value,
-          ).normalized_result;
+          completePeImportsEvidenceSchema.parse(value).normalized_result;
         expect(report.bits).toBe(bits);
         expect(report.imports[0]?.functions.map((row) => row.name)).toEqual([
           "GetProcAddress",
@@ -76,9 +81,7 @@ cliTest(
       expect(mcpResult.isError).not.toBe(true);
       for (const value of [cliResult.json, mcpResult.structuredContent]) {
         const report =
-          toolContract("inspect_pe_imports").outputSchema.parse(
-            value,
-          ).normalized_result;
+          completePeImportsEvidenceSchema.parse(value).normalized_result;
         expect(report.coverage.status).toBe("complete");
         expect(report.imports[0]?.functions[0]?.name).toBe(name);
         expect(report.imphash).toMatchObject({
@@ -121,9 +124,7 @@ cliTest(
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
       for (const value of [result.json, response.structuredContent]) {
         const report =
-          toolContract("inspect_pe_imports").outputSchema.parse(
-            value,
-          ).normalized_result;
+          completePeImportsEvidenceSchema.parse(value).normalized_result;
         expect(report).toMatchObject({
           machine,
           format: "pe32-plus",
@@ -155,9 +156,7 @@ cliTest(
       cwd: root,
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_pe_imports").outputSchema.parse(
-      result.json,
-    );
+    const evidence = completePeImportsEvidenceSchema.parse(result.json);
     expect(evidence).toMatchObject({
       confidence: "observed",
       subject: {
@@ -221,7 +220,7 @@ cliTest(
         freshProcess: rva === 0xffffffec,
       });
       expect(result.exitCode, result.stderr).toBe(0);
-      const report = toolContract("inspect_pe_imports").outputSchema.parse(
+      const report = completePeImportsEvidenceSchema.parse(
         result.json,
       ).normalized_result;
       const directory =
@@ -256,7 +255,7 @@ cliTest(
         arguments: ["inspect-pe-imports", path, "--json"],
       });
       expect(result.exitCode, result.stderr).toBe(0);
-      const report = toolContract("inspect_pe_imports").outputSchema.parse(
+      const report = completePeImportsEvidenceSchema.parse(
         result.json,
       ).normalized_result;
       expect(report.imports[0]?.functions.map((row) => row.name)).toEqual([
@@ -305,7 +304,7 @@ cliTest(
         arguments: ["inspect-pe-imports", path, "--json"],
       });
       expect(result.exitCode, result.stderr).toBe(0);
-      const report = toolContract("inspect_pe_imports").outputSchema.parse(
+      const report = completePeImportsEvidenceSchema.parse(
         result.json,
       ).normalized_result;
       expect(report.imports[0]?.name).toBe("KERNEL32.dll");

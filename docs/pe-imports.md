@@ -75,6 +75,15 @@ A matching hash describes that on-disk import stream.
 A missing import directory is observed absence of that table. It is not proof
 the image never imported APIs through another table or overlay.
 
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary of image identity, import and delay-load directories,
+imphash, coverage and row counts otherwise. `detail: "complete"` always
+returns the complete inventory inline. The CLI accepts
+`--detail summary --evidence_output /absolute/path/imports.json` to save the
+complete Evidence and print the summary. `inspect_analysis_view` kind
+`evidence-json` pages the complete record without rereading the image.
+
 ## Limits and failures
 
 The reader reads at most 64 MiB by default (`max_file_bytes`, 512 MiB maximum;

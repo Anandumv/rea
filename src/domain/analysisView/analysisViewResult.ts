@@ -300,6 +300,8 @@ import { nugetNupkgSummaryViewResultSchema } from "./summarySchemas/nugetNupkgSu
 import { objdumpSummaryViewResultSchema } from "./summarySchemas/objdumpSummarySchema.js";
 import { ociImageLayoutSummaryViewResultSchema } from "./summarySchemas/ociImageLayoutSummarySchema.js";
 import { pcapCaptureSummaryViewResultSchema } from "./summarySchemas/pcapCaptureSummarySchema.js";
+import { peImportsSummaryViewResultSchema } from "./summarySchemas/peImportsSummarySchema.js";
+import { peResourcesSummaryViewResultSchema } from "./summarySchemas/peResourcesSummarySchema.js";
 import {
   playwrightTracePageViewResultSchema,
   playwrightTraceSummaryViewResultSchema,
@@ -412,6 +414,8 @@ export {
   objdumpSummaryViewResultSchema,
   ociImageLayoutSummaryViewResultSchema,
   pcapCaptureSummaryViewResultSchema,
+  peImportsSummaryViewResultSchema,
+  peResourcesSummaryViewResultSchema,
   playwrightTracePageViewResultSchema,
   playwrightTraceSummaryViewResultSchema,
   procedurePseudocodeSummaryViewResultSchema,
@@ -459,6 +463,8 @@ const viewResultBase = {
     "inspect_labview_artifact",
     "inspect_byte_entropy",
     "inspect_native_exports",
+    "inspect_pe_imports",
+    "inspect_pe_resources",
     "inspect_elf_dependencies",
     "inspect_binary_layout",
     "inspect_go_binary",
@@ -843,6 +849,8 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     pythonPycSummaryViewResultSchema,
     debPackageSummaryViewResultSchema,
     nativeExportsSummaryViewResultSchema,
+    peImportsSummaryViewResultSchema,
+    peResourcesSummaryViewResultSchema,
     elfDependenciesSummaryViewResultSchema,
     byteEntropySummaryViewResultSchema,
     gdbCommandSummaryViewResultSchema,
