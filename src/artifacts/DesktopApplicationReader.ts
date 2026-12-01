@@ -325,6 +325,8 @@ const scanDirectory = async (
       }
       if (conventions === undefined) continue;
       row.facts.push(...conventions.facts);
+      if (conventions.electronAppPackage)
+        retainElectronAppDirectory(files, entry.path, reserve);
       const managedRoot = conventions.unityManagedDirectory;
       if (!probeSelected(entry)) continue;
       if (budget.bytes >= budget.maximum) {
@@ -523,7 +525,36 @@ const pathConventions = (path: string, rootName: string) => {
   return {
     facts,
     unityManagedDirectory: conventions.unityManagedDirectory,
+    electronAppPackage: conventions.electronAppPackage,
   };
+};
+
+/**
+ * Record an unpacked Electron application on its `resources/app` directory.
+ * `analyze_javascript_application` accepts that directory, not `package.json`.
+ * The parent directory is already retained: traversal yields it before children.
+ */
+const retainElectronAppDirectory = (
+  files: readonly DesktopFile[],
+  packagePath: string,
+  reserve: (bytes: number) => void,
+): void => {
+  const slash = packagePath.lastIndexOf("/");
+  if (slash <= 0) return;
+  const directory = files.find(
+    (row) => row.path === packagePath.slice(0, slash),
+  );
+  if (directory?.kind !== "directory") return;
+  reserve(
+    RETAINED_FACT_BYTES +
+      retainedTextBytes(packagePath) +
+      retainedFactReferenceBytes(directory.local_path),
+  );
+  directory.facts.push({
+    kind: "electron-app-directory-convention",
+    offset: null,
+    value: packagePath,
+  });
 };
 
 /**

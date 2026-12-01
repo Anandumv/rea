@@ -271,6 +271,92 @@ it("joins real PE/CLI reference facts and independent engine markers without pic
   });
 });
 
+it.each([
+  {
+    layout: "resources/app",
+    manifest: "resources/app/package.json",
+    directory: "resources/app",
+  },
+  {
+    layout: "Contents/Resources/app",
+    manifest: "Contents/Resources/app/package.json",
+    directory: "Contents/Resources/app",
+  },
+  {
+    layout: "Resources/App",
+    manifest: "Resources/App/package.json",
+    directory: "Resources/App",
+  },
+])(
+  "treats an unpacked Electron $layout directory as an Electron candidate beside bundled managed DLLs",
+  async ({ manifest, directory }) => {
+    const root = await createTestTempDirectory(
+      "rea-desktop-unpacked-electron-",
+    );
+    await put(root, manifest, '{"name":"unpacked-electron-fixture"}\n');
+    await put(
+      root,
+      `${directory}/git/mingw64/bin/Helper.dll`,
+      buildManagedPeFixture(),
+    );
+    await put(
+      root,
+      `${directory}/git/mingw64/bin/System.IO.FileSystem.AccessControl.dll`,
+      buildManagedPeFixture(),
+    );
+    await put(root, "resources/other/package.json", '{"name":"decoy"}\n');
+    await put(
+      root,
+      `${directory}/node_modules/left-pad/package.json`,
+      '{"name":"left-pad"}\n',
+    );
+    await put(root, "not-resources/app/package.json", '{"name":"decoy"}\n');
+
+    const { report } = await inspect(root);
+    const app = report.files.find(
+      (file) => file.path === directory && file.kind === "directory",
+    );
+    expect(app?.facts).toContainEqual({
+      kind: "electron-app-directory-convention",
+      offset: null,
+      value: manifest,
+    });
+    expect(report.files.find((file) => file.path === manifest)).toMatchObject({
+      read_status: "not-selected",
+      facts: [],
+    });
+    expect(
+      report.candidates.map((candidate) => candidate.family).sort(),
+    ).toEqual(["dotnet", "electron"]);
+    expect(
+      report.candidates.find((candidate) => candidate.family === "electron"),
+    ).toMatchObject({
+      confidence: "inferred",
+      basis_file_ids: [app?.file_id],
+      rationale:
+        "A resources/app directory containing package.json suggests an Electron application; package contents and execution are unverified.",
+    });
+    expect(report.next_probes).toContainEqual(
+      expect.objectContaining({
+        operation: "analyze_javascript_application",
+        file_id: app?.file_id,
+        path: join(await realpath(root), ...directory.split("/")),
+      }),
+    );
+    expect(
+      report.next_probes.some(
+        (probe) =>
+          probe.file_id === app?.file_id && probe.operation === "open_binary",
+      ),
+    ).toBe(false);
+    expect(
+      report.next_probes.some(
+        (probe) => probe.operation === "inspect_managed_artifact",
+      ),
+    ).toBe(true);
+  },
+);
+
 it("reads sparse embedded PCK ranges without hashing or retaining a large executable", async () => {
   const root = await createTestTempDirectory("rea-desktop-sparse-");
   const path = join(root, "game.exe");

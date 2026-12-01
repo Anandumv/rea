@@ -114,6 +114,11 @@ export const desktopPathConventions = (path: string, rootName?: string) => {
     electronArchive:
       folded.at(-2) === "resources" &&
       (name === "app.asar" || name === "default_app.asar"),
+    // Electron also loads an unpacked application directory named app under resources.
+    electronAppPackage:
+      name === "package.json" &&
+      folded.at(-2) === "app" &&
+      folded.at(-3) === "resources",
     electronFramework: folded.includes("electron framework.framework"),
     unrealContainer:
       (name.endsWith(".pak") || name.endsWith(".utoc")) &&

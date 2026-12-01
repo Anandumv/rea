@@ -68,6 +68,11 @@ const facts: DesktopFact[] = [
     value: { backup_directory: "B" },
   },
   { kind: "electron-asar-convention", offset: null, value: "p" },
+  {
+    kind: "electron-app-directory-convention",
+    offset: null,
+    value: "resources/app/package.json",
+  },
   { kind: "unreal-container-convention", offset: null, value: "p" },
 ];
 
@@ -87,5 +92,48 @@ describe("desktop next probe fan-out", () => {
     expect(next_probes.length).toBeLessThanOrEqual(
       DESKTOP_PROBES_PER_FACT * facts.length,
     );
+  });
+
+  it("keeps a bundled managed DLL from being the only candidate for an unpacked app directory", () => {
+    const directory: DesktopFile = {
+      ...row("resources/app", [
+        {
+          kind: "electron-app-directory-convention",
+          offset: null,
+          value: "resources/app/package.json",
+        },
+      ]),
+      file_id: `dsf_${"b".repeat(64)}`,
+      kind: "directory",
+      local_path: "/fixture/resources/app",
+    };
+    const helper = row("resources/app/git/mingw64/bin/Helper.dll", [
+      { kind: "pe-cli-directory", offset: 0, value: { rva: 1, bytes: 72 } },
+    ]);
+    const { candidates, next_probes } = projectDesktopApplication([
+      directory,
+      helper,
+    ]);
+    expect(candidates.map((candidate) => candidate.family).sort()).toEqual([
+      "dotnet",
+      "electron",
+    ]);
+    expect(
+      candidates.find((candidate) => candidate.family === "electron"),
+    ).toMatchObject({
+      confidence: "inferred",
+      basis_file_ids: [directory.file_id],
+      rationale:
+        "A resources/app directory containing package.json suggests an Electron application; package contents and execution are unverified.",
+    });
+    expect(next_probes.map((probe) => probe.operation)).toEqual([
+      "analyze_javascript_application",
+      "inspect_managed_artifact",
+    ]);
+    expect(next_probes[0]).toMatchObject({
+      path: "/fixture/resources/app",
+      file_id: directory.file_id,
+      priority: "application",
+    });
   });
 });

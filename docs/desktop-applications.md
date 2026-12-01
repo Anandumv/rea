@@ -68,9 +68,11 @@ Use `inspect_analysis_view` with `collection: "files", has_issues: true` and
 paging and parent links. It intersects with exact paths and batched file IDs.
 
 An ASAR inventory probe first selects its exact path with `open_binary`; then
-call `inspect_artifact` on that active target. Directory inspection itself does
-not select or replace the session target. The JavaScript application workflow
-accepts its own selected path directly.
+call `inspect_artifact` on that active target. An unpacked `resources/app`
+directory witnessed by `package.json` is selected directly with
+`analyze_javascript_application`. Directory inspection itself does not select
+or replace the session target. The JavaScript application workflow accepts its
+own selected path directly.
 
 ## CLI
 
@@ -99,7 +101,7 @@ same bundle. Export writes only the caller-selected output file.
 | Godot        | A `GDPC` header at file start or a validated executable trailer offset.                                                                                                                                                                        |
 | GameMaker    | A bounded `FORM` container starts with a `GEN8` chunk. The scan probes conventional `data.win`, `game.unx`, and `game.ios` data files for that header.                                                                                         |
 | Unreal       | `Content/Paks` path conventions or an IoStore TOC signature; arbitrary `.pak` filenames are insufficient.                                                                                                                                      |
-| Electron     | A `resources/app.asar` or `resources/default_app.asar` path convention; archive validity is unverified.                                                                                                                                        |
+| Electron     | A `resources/app.asar` or `resources/default_app.asar` path, or `resources/app/package.json` for an unpacked application directory. Archive and package validity are unverified.                                                               |
 | Native       | Only when no family above applies: PE `.exe`, or ELF or Mach-O images without a library extension, at the shallowest depth any of them occupies. The UI stack comes from component markers; the code is unexamined.                            |
 
 When the four-byte metadata magic is present but version bytes are incomplete,
@@ -151,6 +153,7 @@ release names as its own:
 - a managed assembly whose stem matches a `<name>.runtimeconfig.json`,
   `<name>.deps.json` or `<name>.pdb` in the same directory;
 - Unity script-assembly member probes;
+- an unpacked Electron `resources/app` directory;
 - native main executables and Godot packs.
 
 `dependency` probes read the other managed assemblies. Runtime and framework

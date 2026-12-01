@@ -122,6 +122,7 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
   const gamemaker: DesktopFile[] = [];
   const unreal: DesktopFile[] = [];
   const electron: DesktopFile[] = [];
+  const electronDirectories: DesktopFile[] = [];
   const markerBasis: DesktopFile[][] = COMPONENT_MARKERS.map(() => []);
 
   for (const file of files) {
@@ -137,6 +138,7 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     let hasGamemaker = false;
     let hasUnreal = false;
     let hasElectron = false;
+    let hasElectronDirectory = false;
 
     for (const fact of file.facts) {
       switch (fact.kind) {
@@ -178,6 +180,9 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
         case "electron-asar-convention":
           hasElectron = true;
           break;
+        case "electron-app-directory-convention":
+          hasElectronDirectory = true;
+          break;
       }
     }
 
@@ -201,6 +206,7 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     if (hasGamemaker) gamemaker.push(file);
     if (hasUnreal) unreal.push(file);
     if (hasElectron) electron.push(file);
+    if (hasElectronDirectory) electronDirectories.push(file);
     for (let i = 0; i < COMPONENT_MARKERS.length; i++)
       if (COMPONENT_MARKERS[i]!.expression.test(file.path))
         markerBasis[i]!.push(file);
@@ -219,6 +225,7 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     gamemaker,
     unreal,
     electron,
+    electronDirectories,
     markerBasis,
   };
 };
@@ -286,6 +293,7 @@ export const projectDesktopApplication = (
     gamemaker,
     unreal,
     electron,
+    electronDirectories,
     markerBasis,
   } = classifyDesktopFiles(files);
 
@@ -412,10 +420,16 @@ export const projectDesktopApplication = (
     "Unreal Content/Paks paths or an IoStore TOC header suggest an Unreal package layout.",
     "inferred",
   );
+  const electronRationale =
+    electronDirectories.length === 0
+      ? "An app.asar in a resources directory suggests an Electron application; archive validity and execution are unverified."
+      : electron.length === 0
+        ? "A resources/app directory containing package.json suggests an Electron application; package contents and execution are unverified."
+        : "A resources application archive and an unpacked resources/app directory suggest an Electron application; archive validity, package contents, and execution are unverified.";
   candidate(
     "electron",
-    electron,
-    "An app.asar in a resources directory suggests an Electron application; archive validity and execution are unverified.",
+    [...electron, ...electronDirectories],
+    electronRationale,
     "inferred",
   );
   for (const file of electron) {
@@ -430,6 +444,13 @@ export const projectDesktopApplication = (
       "Analyze the candidate application archive with the static JavaScript workflow.",
     );
   }
+  for (const file of electronDirectories)
+    probe(
+      "analyze_javascript_application",
+      file,
+      "Analyze the unpacked resources/app directory with the static JavaScript workflow.",
+      "application",
+    );
   if (candidates.length === 0) {
     const mains = mainExecutables(files);
     candidate(
