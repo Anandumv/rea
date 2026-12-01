@@ -854,13 +854,15 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
   }
 
   #takeNestedStep(): void {
-    this.#nestedSteps.charge(1, () =>
-      pythonPycLimit(
+    this.#nestedSteps.charge(1, () => {
+      const required = this.#nestedSteps.used + 1;
+      return pythonPycLimit(
         "nested_code_steps",
         this.#nestedSteps.maximum,
         `Nested code walk exceeds ${String(this.#nestedSteps.maximum)} steps (max_objects * max_depth).`,
-      ),
-    );
+        Number.isSafeInteger(required) ? required : undefined,
+      );
+    });
     this.work.nestedSteps += 1;
   }
 
@@ -871,13 +873,15 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
   }
 
   #retainNested(codes: readonly CodeNode[]): void {
-    this.#nestedRetained.charge(codes.length, () =>
-      pythonPycLimit(
+    this.#nestedRetained.charge(codes.length, () => {
+      const required = this.#nestedRetained.used + codes.length;
+      return pythonPycLimit(
         "nested_code_references",
         this.#nestedRetained.maximum,
         `Nested code walk retains more than ${String(this.#nestedRetained.maximum)} code references.`,
-      ),
-    );
+        Number.isSafeInteger(required) ? required : undefined,
+      );
+    });
   }
 
   /**

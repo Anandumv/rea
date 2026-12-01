@@ -155,11 +155,14 @@ allowance and its effective bound in `details.reported_limits.boundary` and
 maximum. For example, `nested_code_steps` reports the product of
 `max_objects` and `max_depth`, and recovery names both caller controls.
 
-Decode-limit failures are deterministic:
-the recovery action names the selected field and CLI option, its effective
-value, and its accepted maximum. Raise that field on the next call when the
-maximum permits it; waiting for another analysis or increasing host memory does
-not raise these controls. Argument counts, positional-only counts,
+Decode-limit failures are deterministic. One budget reports `details.limit`
+with `required_value` when the parser measured the size that admits the input,
+and the shared adjustable-budget recovery states that budget, its effective
+value, and its range. A product of `max_objects` and `max_depth` lists both in
+`details.related_parameters`. Recovery states each budget from the requirement
+that admits the input while the other stays selected. A requirement above that
+budget's maximum is unmeetable. Waiting or adding host memory does not raise
+these controls. Argument counts, positional-only counts,
 keyword-only counts, and local counts must be non-negative. `co_stacksize` and
 `co_flags` are retained as signed 32-bit source fields when the selected CPython
 constructor accepted them. CPython 3.7 and 3.8 alpha constructors through

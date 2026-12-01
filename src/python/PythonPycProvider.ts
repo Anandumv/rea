@@ -11,11 +11,11 @@ import type { PythonPycPort } from "../ports/python/PythonPycPort.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import {
-  PYTHON_PYC_READ_BUDGETS,
   pythonPycBudgetLimit,
   type InspectPythonPycInput,
   type PythonPycLimits,
 } from "../domain/python/pythonPyc.js";
+import { analysisRefusalRemediation } from "../domain/analysisRefusal.js";
 import { err, ok } from "../domain/result.js";
 import {
   PYTHON_PYC_FORMAT,
@@ -32,37 +32,67 @@ import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailu
 const OPERATION = "inspect_python_pyc";
 
 /**
+ * Smallest value of `field` that admits a product-budget measurement while
+ * every other implicated control stays at its selected value. Divide the
+ * parser's product measurement by those selected controls.
+ */
+const productFieldRequirement = (
+  field: keyof PythonPycLimits,
+  fields: readonly (keyof PythonPycLimits)[],
+  input: InspectPythonPycInput,
+  required: number | undefined,
+): number | undefined => {
+  if (required === undefined) return undefined;
+  let others = 1;
+  for (const other of fields) {
+    if (other === field) continue;
+    others *= input[other];
+  }
+  if (!Number.isSafeInteger(others) || others < 1) return undefined;
+  const needed = Math.ceil(required / others);
+  return Number.isSafeInteger(needed) ? needed : undefined;
+};
+
+/**
  * Recovery for the caller-selected budgets that determine one parser limit.
  * A limit owned by one control is typed, with the requirement the parser
  * measured, so the shared refusal owner states whether raising it can help.
- * A product of several controls names each as a related parameter, since no
- * single range applies.
+ * A product of several controls has no single range. Each control stays in
+ * `related.parameters`, and the shared owner writes that control's sentence
+ * from the requirement that admits the input while the others stay selected.
  */
 const parserLimitRecovery = (
   input: InspectPythonPycInput,
   fields: readonly (keyof PythonPycLimits)[],
   required?: number | bigint,
 ) => {
+  const measured = typeof required === "number" ? required : undefined;
   const [only] = fields;
   if (fields.length === 1 && only !== undefined)
     return {
       retryable: false as const,
       limit: {
         ...pythonPycBudgetLimit(only, input[only]),
-        ...(typeof required === "number" ? { required_value: required } : {}),
+        ...(measured === undefined ? {} : { required_value: measured }),
       },
     };
-  const actions = fields.map((field) => {
-    const selected = input[field];
-    const { maximum } = PYTHON_PYC_READ_BUDGETS[field];
-    return selected < maximum
-      ? `Raise ${field} above ${String(selected)}, up to ${String(maximum)}, on the next call.`
-      : `${field} is at this operation's maximum of ${String(maximum)}; select a complete artifact within that bound.`;
+  const sentences = fields.map((field) => {
+    const needed = productFieldRequirement(field, fields, input, measured);
+    return analysisRefusalRemediation({
+      kind: "adjustable_budget",
+      operation: OPERATION,
+      budget: {
+        ...pythonPycBudgetLimit(field, input[field]),
+        ...(needed === undefined ? {} : { required_value: needed }),
+      },
+    });
   });
   return {
     retryable: false as const,
     ...(fields.length > 1 ? { related: { parameters: [...fields] } } : {}),
-    remediationAction: `${actions.join(" ")} Repeating the unchanged request fails the same way; waiting or adding host memory does not raise these parser limits.`,
+    ...(sentences.length === 0
+      ? {}
+      : { remediationAction: sentences.join(" ") }),
   };
 };
 
