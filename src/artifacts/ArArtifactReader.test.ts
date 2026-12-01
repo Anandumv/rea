@@ -7,12 +7,14 @@ import {
   type ArReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import { AR_MAGIC } from "../domain/arFormat.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import type {
   ArtifactEntry,
   ArtifactReaderTraversal,
 } from "../resources/index.js";
 import { arMember } from "./ar.fixture.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
+import { inventoryArtifact } from "./inventory/ArtifactInventory.js";
 
 const inspect = async (bytes: Buffer, limits?: ArReaderLimits) => {
   const path = await createTestTempFile("rea-ar-", "archive.bin", bytes);
@@ -372,3 +374,167 @@ it("retains malformed-name coverage and replaces cached table facts with each ne
     "512 ar member name(s) could not be decoded or represented as safe paths.",
   );
 });
+
+const microsoftLongNameArchive = (
+  names: readonly string[],
+  bodies: readonly string[],
+): Buffer => {
+  const table = `${names.join("\0")}\0`;
+  let offset = 0;
+  const members = names.map((name, index) => {
+    const header = `/${String(offset)}`;
+    offset += Buffer.byteLength(name) + 1;
+    return arMember(header, bodies[index] ?? "");
+  });
+  return Buffer.concat([
+    AR_MAGIC,
+    arMember("/", "first-linker"),
+    arMember("/", "second-linker"),
+    arMember("//", table),
+    ...members,
+    arMember("keep.o/", "kept"),
+  ]);
+};
+
+it("keeps Microsoft archive members whose recorded names are absolute paths", async () => {
+  const names = [
+    "C:\\build\\Release\\decode.obj",
+    "C:\\build\\Release\\reflect.obj",
+  ];
+  const result = await inspect(microsoftLongNameArchive(names, ["one", "two"]));
+  expect(result.failure).toBeUndefined();
+  expect([...result.contents]).toEqual([
+    ["decode.obj", "one"],
+    ["reflect.obj", "two"],
+    ["keep.o", "kept"],
+  ]);
+  expect(result.entries.map((entry) => entry.path)).toEqual([
+    "decode.obj",
+    "reflect.obj",
+    "keep.o",
+  ]);
+  expect(result.entries.map((entry) => entry.sourcePath)).toEqual([
+    names[0],
+    names[1],
+    undefined,
+  ]);
+  expect(result.entries.map((entry) => entry.formatMetadata)).toMatchObject([
+    { source_path: names[0], external: false, member_bytes: 3 },
+    { source_path: names[1], external: false, member_bytes: 3 },
+    { source_path: "keep.o", external: false },
+  ]);
+  expect(result.coverage).toEqual([
+    {
+      status: "complete",
+      limitations: [
+        "2 ar member name(s) are not safe logical paths. Each is listed under a safe path; source_path keeps the recorded name.",
+      ],
+    },
+  ]);
+  expect(result.metadata).toMatchObject({
+    archive_kind: "regular",
+    symbol_tables: 2,
+  });
+
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    const graph = await inventoryArtifact(result.path, {
+      environment: {},
+      resourceScope,
+    });
+    expect(graph.manifest).toMatchObject({
+      root_format: "ar",
+      occurrence_count: 4,
+    });
+    expect(graph.coverage).toEqual({
+      scope: "container-entries",
+      status: "complete",
+    });
+    expect(graph.limitations).toContain(
+      "2 ar member name(s) are not safe logical paths. Each is listed under a safe path; source_path keeps the recorded name.",
+    );
+    const byPath = new Map(
+      graph.occurrences.map((occurrence) => [
+        occurrence.logical_path,
+        occurrence,
+      ]),
+    );
+    expect(byPath.get("decode.obj")).toMatchObject({
+      source_path: names[0],
+      entry_kind: "file",
+      format_metadata: { source_path: names[0] },
+    });
+    expect(byPath.get("reflect.obj")).toMatchObject({
+      source_path: names[1],
+      entry_kind: "file",
+      format_metadata: { source_path: names[1] },
+    });
+    expect(byPath.get("keep.o")).toMatchObject({ entry_kind: "file" });
+    expect(byPath.get("keep.o")?.source_path).toBeUndefined();
+  } finally {
+    await resourceScope.close();
+  }
+});
+
+it("keeps both absolute members when their final segments match", async () => {
+  const names = [
+    "C:\\proj1\\Release\\utils.obj",
+    "C:\\proj2\\Release\\utils.obj",
+  ];
+  const result = await inspect(microsoftLongNameArchive(names, ["one", "two"]));
+  expect(result.entries.map((entry) => entry.path)).toEqual([
+    "utils.obj",
+    "utils.obj",
+    "keep.o",
+  ]);
+  expect(result.entries.map((entry) => entry.sourcePath)).toEqual([
+    names[0],
+    names[1],
+    undefined,
+  ]);
+  expect(result.entries.map((entry) => entry.formatMetadata)).toMatchObject([
+    { source_path: names[0], member_bytes: 3 },
+    { source_path: names[1], member_bytes: 3 },
+    { source_path: "keep.o" },
+  ]);
+  expect(result.coverage[0]?.status).toBe("complete");
+});
+
+it.each([
+  {
+    recorded: "C:/build/Release/decode.obj",
+    logical: "decode.obj",
+    bytes: Buffer.concat([
+      AR_MAGIC,
+      arMember("//", "C:/build/Release/decode.obj\0"),
+      arMember("/0", "data"),
+    ]),
+  },
+  {
+    recorded: "..",
+    logical: "member/1",
+    bytes: Buffer.concat([AR_MAGIC, arMember("..", "data")]),
+  },
+  {
+    recorded: "C:\\",
+    logical: "member/1",
+    bytes: Buffer.concat([AR_MAGIC, arMember("C:\\", "data")]),
+  },
+])(
+  "lists recorded name $recorded under logical path $logical",
+  async ({ recorded, logical, bytes }) => {
+    const result = await inspect(bytes);
+    expect(result.failure).toBeUndefined();
+    expect(result.entries.map((entry) => entry.path)).toEqual([logical]);
+    expect(result.entries[0]?.sourcePath).toBe(recorded);
+    expect(result.entries[0]?.formatMetadata).toMatchObject({
+      source_path: recorded,
+      external: false,
+    });
+    expect([...result.contents]).toEqual([[logical, "data"]]);
+    expect(result.coverage[0]?.status).toBe("complete");
+    expect(result.coverage[0]?.limitations).toEqual([
+      "1 ar member name(s) are not safe logical paths. Each is listed under a safe path; source_path keeps the recorded name.",
+    ]);
+  },
+);

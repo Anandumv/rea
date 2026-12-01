@@ -9,8 +9,16 @@ modification time recorded in the header. GNU name-table references and BSD
 inline names are supported. Microsoft `.lib` archives, including import
 libraries, keep long names in the same `//` table as NUL-terminated strings;
 a table whose final byte is NUL is read that way. Symbol tables, including
-both Microsoft linker members, are counted separately. For GNU thin
-archives, the original path and recorded size appear as declaration metadata.
+both Microsoft linker members, are counted separately. A recorded name that
+is not a safe relative path, including an absolute Windows path such as
+`C:\build\Release\decode.obj`, stays in the inventory. Its logical path is
+the final segment (`decode.obj`) when that segment is a safe relative name,
+and `member/<n>` otherwise. `<n>` is that member's header number, the same
+numbering a thin archive uses for `external/<n>`. `source_path` keeps the
+recorded name. Extraction writes the logical path.
+
+For GNU thin archives, the original path and recorded size appear as
+declaration metadata.
 REA does not open referenced files. Flattened GNU thin archives also retain
 the nested member offset in `nested_member_offset`, without opening the nested
 archive.

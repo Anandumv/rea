@@ -42,6 +42,47 @@ const logicalMemberPath = (name: string): string | null => {
   }
 };
 
+const DRIVE_ONLY_SEGMENT = /^[A-Za-z]:$/u;
+
+/** Final segment of a recorded member name. `/` and `\` are both separators. */
+const memberBasename = (name: string): string | null => {
+  const parts = name.split(/[\\/]/u);
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index] ?? "";
+    if (
+      part.length === 0 ||
+      part === "." ||
+      part === ".." ||
+      DRIVE_ONLY_SEGMENT.test(part)
+    )
+      continue;
+    return part;
+  }
+  return null;
+};
+
+const unsafeLogicalPathLimitation = (members: number): string =>
+  `${String(members)} ar member name(s) are not safe logical paths. Each is listed under a safe path; source_path keeps the recorded name.`;
+
+/**
+ * Logical path for one stored member. Microsoft lib.exe can record the
+ * absolute path of the object it was given. That name is not a safe relative
+ * path, so the member is listed under its final segment when that segment is
+ * safe, and under `member/<header>` otherwise. The header number matches a
+ * thin archive's `external/<header>`.
+ */
+const storedMemberPath = (
+  sourcePath: string,
+  headerIndex: number,
+): { readonly path: string; readonly substituted: boolean } => {
+  const direct = logicalMemberPath(sourcePath);
+  if (direct !== null) return { path: direct, substituted: false };
+  const base = memberBasename(sourcePath);
+  const candidate = base === null ? null : logicalMemberPath(base);
+  if (candidate !== null) return { path: candidate, substituted: true };
+  return { path: `member/${String(headerIndex)}`, substituted: true };
+};
+
 export class ArArtifactReader extends PositionalArtifactReader<
   ArMetadata,
   ArtifactEntry
@@ -94,6 +135,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       limitations.push(terminalFailure.message);
     };
     let unsafeNames = 0;
+    let substitutedNames = 0;
     let nameTable: ArNameTable | undefined;
     if (archiveKind === "thin")
       limitations.push(
@@ -185,52 +227,48 @@ export class ArArtifactReader extends PositionalArtifactReader<
         nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
         symbolTables += 1;
+      } else if (sourcePath === null) {
+        unsafeNames += 1;
       } else {
-        const path =
-          sourcePath === null
-            ? null
-            : external
-              ? `external/${String(headers)}`
-              : logicalMemberPath(sourcePath);
-        if (sourcePath === null || path === null) {
-          unsafeNames += 1;
-        } else {
-          const nameBytes =
-            Buffer.byteLength(sourcePath) + Buffer.byteLength(path);
-          if (!retainedNames.tryCharge(nameBytes)) {
-            limit("retained_name_bytes", retainedNames.used + nameBytes);
-            break;
-          }
-          entries.push({
-            path,
-            kind: external ? "metadata" : "file",
-            declaredSize: external ? null : memberBytes,
-            compressedSize: null,
-            executable:
-              header.mode === null ? null : (header.mode & 0o111) !== 0,
-            encrypted: false,
-            byteOffset: external ? null : dataOffset,
-            declaredIntegrity: null,
-            unpacked: false,
-            limitations: [],
-            adapterKey: `ar:${String(offset)}`,
-            formatMetadata: {
-              kind: "ar-entry",
-              source_path: sourcePath,
-              header_offset: offset,
-              member_bytes: memberBytes,
-              mode: header.mode,
-              uid: header.uid,
-              gid: header.gid,
-              mtime: header.mtime,
-              external,
-              ...(name.kind === "gnu-reference" &&
-              name.nestedOffset !== undefined
-                ? { nested_member_offset: name.nestedOffset }
-                : {}),
-            },
-          });
+        const located = external
+          ? { path: `external/${String(headers)}`, substituted: false }
+          : storedMemberPath(sourcePath, headers);
+        const { path } = located;
+        const nameBytes =
+          Buffer.byteLength(sourcePath) + Buffer.byteLength(path);
+        if (!retainedNames.tryCharge(nameBytes)) {
+          limit("retained_name_bytes", retainedNames.used + nameBytes);
+          break;
         }
+        if (located.substituted) substitutedNames += 1;
+        entries.push({
+          path,
+          ...(located.substituted ? { sourcePath } : {}),
+          kind: external ? "metadata" : "file",
+          declaredSize: external ? null : memberBytes,
+          compressedSize: null,
+          executable: header.mode === null ? null : (header.mode & 0o111) !== 0,
+          encrypted: false,
+          byteOffset: external ? null : dataOffset,
+          declaredIntegrity: null,
+          unpacked: false,
+          limitations: [],
+          adapterKey: `ar:${String(offset)}`,
+          formatMetadata: {
+            kind: "ar-entry",
+            source_path: sourcePath,
+            header_offset: offset,
+            member_bytes: memberBytes,
+            mode: header.mode,
+            uid: header.uid,
+            gid: header.gid,
+            mtime: header.mtime,
+            external,
+            ...(name.kind === "gnu-reference" && name.nestedOffset !== undefined
+              ? { nested_member_offset: name.nestedOffset }
+              : {}),
+          },
+        });
       }
       offset = next;
     }
@@ -238,6 +276,8 @@ export class ArArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `${String(unsafeNames)} ar member name(s) could not be decoded or represented as safe paths.`,
       );
+    if (substitutedNames > 0)
+      limitations.push(unsafeLogicalPathLimitation(substitutedNames));
 
     return {
       entries,
