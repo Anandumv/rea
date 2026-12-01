@@ -1000,6 +1000,25 @@ export const createGhidraProviderClient = (input: {
           operation,
         );
   };
+  // The first waiter to see a shared startup owns its handshake check.
+  // When that check rejects the session, that owner closes it once and
+  // every other waiter reads the same outcome.
+  let observedSession:
+    | {
+        readonly info: GhidraSessionInfo;
+        readonly outcome: Promise<AnalysisError | undefined>;
+      }
+    | undefined;
+  const observeSharedSession = (
+    operation: AnalysisOperation,
+    info: GhidraSessionInfo,
+  ): Promise<AnalysisError | undefined> => {
+    const current = observedSession;
+    if (current !== undefined && current.info === info) return current.outcome;
+    const outcome = checkSessionObservations(operation, info);
+    observedSession = { info, outcome };
+    return outcome;
+  };
   const startSession = async (
     operation: AnalysisOperation,
     options?: ExecutionOptions,
@@ -1016,7 +1035,7 @@ export const createGhidraProviderClient = (input: {
       );
     if (operation === "health" || handshakeEstablishesProvider)
       providerStarted = true;
-    const failed = await checkSessionObservations(operation, started.value);
+    const failed = await observeSharedSession(operation, started.value);
     return failed === undefined ? started : err(failed);
   };
   const releaseLimitation = unverifiedGhidraBuildLimitation(

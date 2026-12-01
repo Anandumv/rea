@@ -6358,13 +6358,152 @@ describe("Ghidra handshake checks across restart and cleanup", () => {
       client.execute("health", {}),
     ];
     startup.resolve({ ...sessionInfo(), ...uncommittedSeeds });
-    for (const result of await Promise.all(callers))
+    const results = await Promise.all(callers);
+    for (const result of results)
       expect(result).toMatchObject({
         ok: false,
         error: { _tag: "ProviderAdapterError" },
       });
+    const failure = results[0];
+    if (failure === undefined || failure.ok) return;
+    for (const result of results) {
+      if (result.ok) return;
+      expect(result.error).toBe(failure.error);
+    }
     expect(counts.calls).toBe(0);
-    expect(counts.closes).toBeGreaterThanOrEqual(1);
+    expect(counts.closes).toBe(1);
+  });
+
+  it("serves every caller of one accepted shared startup without closing", async () => {
+    const startup = createDeferred<GhidraSessionInfo>();
+    const counts = { calls: 0, closes: 0 };
+    const client = await createElfClient(
+      provider(installationHost(), () => ({
+        start: async () => ok(await startup.promise),
+        callTool: async () => {
+          counts.calls++;
+          return ok([]);
+        },
+        close: async () => {
+          counts.closes++;
+          return ok(null);
+        },
+      })),
+    );
+    const callers = [
+      client.execute("list_procedures", {}),
+      client.execute("list_strings", {}),
+      client.execute("health", {}),
+    ];
+    startup.resolve(sessionInfo());
+    for (const result of await Promise.all(callers))
+      expect(result.ok).toBe(true);
+    expect(counts).toEqual({ calls: 2, closes: 0 });
+  });
+
+  it("closes a rejected shared startup once when another waiter cancels", async () => {
+    const startup = createDeferred<GhidraSessionInfo>();
+    const counts = { calls: 0, closes: 0 };
+    const controller = new AbortController();
+    const reason = { request: "cancelled during shared startup" };
+    const client = await createElfClient(
+      provider(installationHost(), () => ({
+        start: async (signal) => {
+          const info = await startup.promise;
+          return signal?.aborted === true
+            ? err(
+                new GhidraSessionError(
+                  "cancelled",
+                  "startup cancelled",
+                  {},
+                  {
+                    cause: signal.reason,
+                    cancellation: { reason: signal.reason },
+                  },
+                ),
+              )
+            : ok(info);
+        },
+        callTool: async () => {
+          counts.calls++;
+          return ok([]);
+        },
+        close: async () => {
+          counts.closes++;
+          return ok(null);
+        },
+      })),
+    );
+    const cancelled = client.execute(
+      "list_procedures",
+      {},
+      { signal: controller.signal },
+    );
+    const waiting = [
+      client.execute("list_documents", {}),
+      client.execute("health", {}),
+    ];
+    controller.abort(reason);
+    startup.resolve({ ...sessionInfo(), ...uncommittedSeeds });
+    await expect(cancelled).resolves.toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError", cause: reason },
+    });
+    const results = await Promise.all(waiting);
+    for (const result of results)
+      expect(result).toMatchObject({
+        ok: false,
+        error: { _tag: "ProviderAdapterError" },
+      });
+    const failure = results[0];
+    if (failure === undefined || failure.ok) return;
+    for (const result of results) {
+      if (result.ok) return;
+      expect(result.error).toBe(failure.error);
+    }
+    expect(counts).toEqual({ calls: 0, closes: 1 });
+  });
+
+  it("reports one shared rejection cleanup failure and retries that close", async () => {
+    const startup = createDeferred<GhidraSessionInfo>();
+    const cleanup = new ProviderCleanupError("ghidra", ["owned session"], {
+      reason: "fixture cleanup is not yet confirmed",
+    });
+    const counts = { calls: 0, closes: 0 };
+    const client = await createElfClient(
+      provider(installationHost(), () => ({
+        start: async () => ok(await startup.promise),
+        callTool: async () => {
+          counts.calls++;
+          return ok([]);
+        },
+        close: async () => (++counts.closes === 1 ? err(cleanup) : ok(null)),
+      })),
+    );
+    const callers = [
+      client.execute("list_procedures", {}),
+      client.execute("list_documents", {}),
+      client.execute("health", {}),
+    ];
+    startup.resolve({ ...sessionInfo(), ...uncommittedSeeds });
+    const results = await Promise.all(callers);
+    for (const result of results)
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "ProviderAdapterError",
+          cleanupIncomplete: true,
+        },
+      });
+    const failure = results[0];
+    if (failure === undefined || failure.ok) return;
+    for (const result of results) {
+      if (result.ok) return;
+      expect(result.error).toBe(failure.error);
+    }
+    expect(counts).toEqual({ calls: 0, closes: 1 });
+    expect((await client.close()).ok).toBe(true);
+    expect(counts.closes).toBe(2);
   });
 
   it("reports rejection cleanup that failed and retries it on close", async () => {
