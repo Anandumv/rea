@@ -57,7 +57,10 @@ Pass `artifact_limits.swf` to adjust reader admission for the next call
 The reader checks the declared decoded length before inflation. A CWS body
 also obeys `artifact_limits.expanded_bytes`, and its zlib stream must consume
 the whole compressed body. On a limit refusal, the result reports the active
-parameter, effective value, and the amount needed at that boundary.
+parameter and effective value. It also reports the amount needed when that
+boundary was measured, such as a declared movie length or a completed
+SymbolClass charge. A tag or binary-data count stops before later tags are
+read, so the required amount stays unknown.
 REA reports malformed framing and capacity refusals through the artifact
 error contract. Reading and extracting use local bytes and do not execute
 ActionScript.

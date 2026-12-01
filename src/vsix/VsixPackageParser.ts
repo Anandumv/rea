@@ -45,6 +45,7 @@ import {
   MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
   MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
   VSIX_COMMANDS_CAP,
+  VSIX_PACKAGE_BUDGETS,
   VSIX_PACKAGE_FORMAT,
   isVsixInterestingMemberKind,
   vsixActivationIsEager,
@@ -147,14 +148,24 @@ const readMemberBytes = async (
   label: string,
   limitName: "max_manifest_bytes" | "max_member_bytes",
 ): Promise<Uint8Array> => {
-  const exceeded = (required: number) =>
+  const exceeded = (required?: number) =>
     decodeLimit(
       VSIX_PACKAGE_FORMAT,
       `${label} exceeds the ${String(maximum)}-byte budget.`,
-      { name: limitName, maximum, required },
+      {
+        name: limitName,
+        maximum,
+        ...(required === undefined ? {} : { required }),
+      },
     );
   try {
-    return await readBoundedZipMember(entry, signal, maximum, exceeded);
+    return await readBoundedZipMember(
+      entry,
+      signal,
+      maximum,
+      exceeded,
+      VSIX_PACKAGE_BUDGETS[limitName].maximum,
+    );
   } catch (cause: unknown) {
     return wrapZipFailure(cause, signal, entry.compressionMethod);
   }

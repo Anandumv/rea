@@ -12,7 +12,9 @@ import {
   ownedZstandardBytes,
 } from "./zstandardExactFrame.js";
 import {
+  projectZstandardFrameAllowance,
   resolveZstandardFrameAllowance,
+  ZstandardFrameAllowanceError,
   ZSTD_MAX_FRAMES_ENVIRONMENT,
   ZSTD_MAX_FRAMES_SETTING,
 } from "./zstandardFrameAllowance.js";
@@ -386,5 +388,48 @@ describe("zstd.max_frames allowance", () => {
       [ZSTD_MAX_FRAMES_ENVIRONMENT]: String(MAXIMUM_ZSTD_MAX_FRAMES + 1),
     });
     expect(above.ok).toBe(false);
+  });
+
+  it("does not report the stopping frame count as a zstd requirement", () => {
+    const bytes = repeat(rawFrame(0x61), 3);
+    const stopped = decodeZstandardFrames(bytes, {
+      allowance: allowance(1, "runtime"),
+    });
+    expect(stopped).toMatchObject({
+      ok: false,
+      reason: "work_limit",
+      value: 1,
+    });
+    if (
+      stopped.ok ||
+      stopped.reason !== "work_limit" ||
+      stopped.value === undefined ||
+      stopped.source === undefined
+    )
+      return;
+    const error = new ZstandardFrameAllowanceError(
+      { maxFrames: stopped.value, source: stopped.source },
+      stopped.offset,
+    );
+    expect(error.failure.limit).toEqual({
+      name: "zstd.max_frames",
+      maximum: 1,
+    });
+    expect(error.failure.limit).not.toHaveProperty("required");
+    const projected = projectZstandardFrameAllowance(
+      "inspect_elf_notes",
+      error,
+    );
+    expect(projected.reportedLimits).not.toHaveProperty("required");
+    expect(projected.limit).not.toHaveProperty("required_value");
+    // One past the stop still leaves a later frame unread.
+    const raised = decodeZstandardFrames(bytes, {
+      allowance: allowance(2, "runtime"),
+    });
+    expect(raised).toMatchObject({
+      ok: false,
+      reason: "work_limit",
+      value: 2,
+    });
   });
 });

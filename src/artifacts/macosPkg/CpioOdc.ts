@@ -412,15 +412,15 @@ const parseCpioOdcInto = (
         ),
       );
     if (members.length >= memberLimit)
+      // Members after this header are not read, so the count is not a total.
       return err(
         macosPkgLimitFailure(
           memberLimit < effectiveMax
             ? `cpio odc archives exceed the ${String(effectiveMax)}-member package allowance; raise artifact_limits.expanded_bytes to admit more cpio members`
-            : `cpio odc archive declares more than ${String(effectiveMax)} members; raise artifact_limits.expanded_bytes to admit more cpio members`,
+            : `cpio odc archive lists more than ${String(effectiveMax)} members; it does not declare a member total. Raise artifact_limits.expanded_bytes to admit more cpio members`,
           {
             name: "macos_pkg_cpio_members",
             maximum: effectiveMax,
-            required: effectiveMax - memberLimit + members.length + 1,
           },
           "cpio",
         ),

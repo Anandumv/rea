@@ -1086,13 +1086,13 @@ const inventoryOciImageLayout = async (
       entries.push(entry);
   } catch (cause: unknown) {
     if (cause instanceof DirectoryArtifactTraversalLimit)
+      // The walk stops at the budget, so entries after it are not counted.
       throw decodeLimit(
         OCI_IMAGE_LAYOUT_FORMAT,
         `OCI image layout exceeds the ${String(input.max_entries)}-entry budget.`,
         {
           name: "max_entries",
           maximum: input.max_entries,
-          required: cause.examinedEntries + 1,
         },
         { cause },
       );
@@ -1319,13 +1319,13 @@ const inventoryOciImageLayout = async (
   const chargeDescriptor = (): void => {
     descriptorsDecoded += 1;
     if (descriptorsDecoded > input.max_descriptors)
+      // Descriptors after this one are not decoded, so the count is not a total.
       throw decodeLimit(
         OCI_IMAGE_LAYOUT_FORMAT,
         `OCI image layout exceeds the ${String(input.max_descriptors)}-descriptor budget.`,
         {
           name: "max_descriptors",
           maximum: input.max_descriptors,
-          required: descriptorsDecoded,
         },
       );
   };
@@ -1366,13 +1366,13 @@ const inventoryOciImageLayout = async (
   const spendDescriptorBytes = (bytes: number): void => {
     descriptorBytesRetained += bytes;
     if (descriptorBytesRetained > input.max_descriptor_bytes)
+      // Text kept so far is a lower bound; descriptors not yet read can add more.
       throw decodeLimit(
         OCI_IMAGE_LAYOUT_FORMAT,
         `OCI image layout retained descriptor text exceeds the ${String(input.max_descriptor_bytes)}-byte budget.`,
         {
           name: "max_descriptor_bytes",
           maximum: input.max_descriptor_bytes,
-          required: descriptorBytesRetained,
         },
       );
   };

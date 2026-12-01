@@ -55,7 +55,8 @@ it("reports an ELF section-name frame refusal through each native diagnostic", a
         ? { path: metadata, binary_path: path }
         : { path },
     );
-    expect(parseMcpToolError(result).error, operation).toMatchObject({
+    const error = parseMcpToolError(result).error;
+    expect(error, operation).toMatchObject({
       code: "resource_constraint",
       details: {
         operation,
@@ -63,7 +64,6 @@ it("reports an ELF section-name frame refusal through each native diagnostic", a
         reported_limits: {
           boundary: "zstd.max_frames",
           maximum: 1,
-          required: 2,
         },
         limit: {
           setting: "zstd.max_frames",
@@ -75,6 +75,8 @@ it("reports an ELF section-name frame refusal through each native diagnostic", a
         },
       },
     });
+    expect(error.details?.reported_limits).not.toHaveProperty("required");
+    expect(error.details?.limit).not.toHaveProperty("required_value");
   }
 
   const candidate = await call("inspect_elf_debug_link", {

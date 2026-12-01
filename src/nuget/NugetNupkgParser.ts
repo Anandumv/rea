@@ -35,6 +35,7 @@ import {
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { hasZipSignature } from "../domain/zipPackageFormat.js";
 import {
+  NUGET_NUPKG_BUDGETS,
   NUGET_NUPKG_FORMAT,
   nugetNupkgEntryRole,
   nugetNupkgLogicalPath,
@@ -112,14 +113,24 @@ const readMemberBytes = async (
   maximum: number,
   label: string,
 ): Promise<Uint8Array> => {
-  const exceeded = (required: number) =>
+  const exceeded = (required?: number) =>
     decodeLimit(
       NUGET_NUPKG_FORMAT,
       `${label} exceeds the ${String(maximum)}-byte budget.`,
-      { name: "max_nuspec_bytes", maximum, required },
+      {
+        name: "max_nuspec_bytes",
+        maximum,
+        ...(required === undefined ? {} : { required }),
+      },
     );
   try {
-    return await readBoundedZipMember(entry, signal, maximum, exceeded);
+    return await readBoundedZipMember(
+      entry,
+      signal,
+      maximum,
+      exceeded,
+      NUGET_NUPKG_BUDGETS.max_nuspec_bytes.maximum,
+    );
   } catch (cause: unknown) {
     return wrapZipFailure(cause, entry.compressionMethod);
   }

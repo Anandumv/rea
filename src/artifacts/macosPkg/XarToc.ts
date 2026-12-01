@@ -209,13 +209,13 @@ const walkFiles = (
 ): Result<void, MacosPkgParseError> => {
   for (const file of childElements(parent, "file")) {
     if (state.visitedFiles >= MACOS_PKG_MAX_TOC_FILES)
+      // The walk stops here, so files after this one are not counted.
       return err(
         macosPkgLimitFailure(
-          `XAR TOC declares more than ${String(MACOS_PKG_MAX_TOC_FILES)} files`,
+          `XAR TOC lists more than ${String(MACOS_PKG_MAX_TOC_FILES)} files; the document does not declare a file total`,
           {
             name: "macos_pkg_toc_files",
             maximum: MACOS_PKG_MAX_TOC_FILES,
-            required: state.visitedFiles + 1,
           },
           "file",
         ),

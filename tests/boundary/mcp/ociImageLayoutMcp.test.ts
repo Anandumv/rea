@@ -198,7 +198,6 @@ mcpTest(
             minimum: OCI_IMAGE_LAYOUT_BUDGETS.max_entries.minimum,
             maximum: OCI_IMAGE_LAYOUT_BUDGETS.max_entries.maximum,
             default_value: OCI_IMAGE_LAYOUT_BUDGETS.max_entries.default_value,
-            required_value: 2,
             applies_at: "next_call",
           },
           refusal: {
@@ -207,10 +206,24 @@ mcpTest(
             control: "max_entries",
             effective_value: 1,
             unit: "count",
-            required_value: 2,
           },
         },
       });
+      expect(error.details?.limit).not.toHaveProperty("required_value");
+      expect(error.details?.refusal).not.toHaveProperty("required_value");
+      expect(error.details?.reported_limits).not.toHaveProperty("required");
+      expect(error.remediation.action).not.toMatch(/at least \d+/u);
+      const retry = await client.callTool({
+        name: "inspect_oci_image_layout",
+        arguments: { path, max_entries: 2 },
+      });
+      expect(retry.isError).toBe(true);
+      const retried = parseMcpToolError(retry).error;
+      expect(retried.details?.limit).toMatchObject({
+        parameter: "max_entries",
+        effective_value: 2,
+      });
+      expect(retried.details?.limit).not.toHaveProperty("required_value");
     } finally {
       await session.close();
     }

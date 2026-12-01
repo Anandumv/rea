@@ -56,8 +56,9 @@ existing contained output tree. pbzx payload contents are not decoded.
 ## Bounded work and retained facts
 
 These are resource policies, not format maxima. The compressed TOC is limited
-to 16 MiB and the uncompressed TOC XML to 64 MiB. A TOC may declare at most
-4,096 files. When `artifact_limits.expanded_bytes` is omitted, one decoded
+to 16 MiB and the uncompressed TOC XML to 64 MiB. A TOC is admitted up to
+4,096 files. The walk stops at that allowance, so the refusal leaves the
+sufficient file count unknown. When `artifact_limits.expanded_bytes` is omitted, one decoded
 `Scripts` or `Payload` cpio archive defaults to 64 MiB, with 4,096 retained
 cpio members and 4 MiB of expanded cpio logical path bytes across the package;
 `Distribution` and `PackageInfo` metadata decoding defaults to 1 MiB per

@@ -203,7 +203,6 @@ cliTest(
             reader_limit: {
               parameter: "artifact_limits.swf.tag_count",
               effective_value: 1,
-              required_value: 2,
             },
           },
         },
@@ -248,6 +247,10 @@ cliTest(
       expect(result.json, result.stdout + result.stderr).toMatchObject(
         expected,
       );
+      if (name === "tag-budget")
+        expect(result.json).not.toMatchObject({
+          details: { reader_limit: { required_value: expect.anything() } },
+        });
     }
 
     const recovered = await cli.run({
@@ -270,7 +273,8 @@ cliTest.for([
   {
     field: "binary_data_count",
     tags: [binary(1, Buffer.from("A")), binary(2, Buffer.from("B"))],
-    required: 2,
+    admitsAt: 2,
+    reportsRequirement: false,
   },
   {
     field: "symbol_bytes",
@@ -279,11 +283,12 @@ cliTest.for([
       tag(76, Buffer.from("\x01\0\x01\0A\0")),
       tag(76, Buffer.from("\x01\0\x02\0B\0")),
     ],
-    required: 12,
+    admitsAt: 12,
+    reportsRequirement: true,
   },
 ] as const)(
   "admits SWF at the exact $field limit and refuses one unit below it",
-  async ({ field, tags, required }, { cli }) => {
+  async ({ field, tags, admitsAt, reportsRequirement }, { cli }) => {
     const root = await createTestTempDirectory("rea-swf-boundary-");
     const path = join(root, "movie.swf");
     await writeFile(path, movie(tags));
@@ -298,24 +303,28 @@ cliTest.for([
         ],
       });
 
-    const refused = await inspect(required - 1);
+    const refused = await inspect(admitsAt - 1);
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "resource_constraint",
       details: {
         reader_limit: {
           parameter: `artifact_limits.swf.${field}`,
-          effective_value: required - 1,
-          required_value: required,
+          effective_value: admitsAt - 1,
+          ...(reportsRequirement ? { required_value: admitsAt } : {}),
           applies_at: "next_operation",
         },
       },
     });
+    if (!reportsRequirement)
+      expect(refused.json).not.toMatchObject({
+        details: { reader_limit: { required_value: expect.anything() } },
+      });
 
-    const recovered = await inspect(required);
+    const recovered = await inspect(admitsAt);
     expect(recovered.exitCode, recovered.stdout + recovered.stderr).toBe(0);
     expect(readInventory(recovered.json).effective_limits?.swf?.[field]).toBe(
-      required,
+      admitsAt,
     );
   },
 );

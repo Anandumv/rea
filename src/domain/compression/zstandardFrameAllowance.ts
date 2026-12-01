@@ -133,7 +133,7 @@ export class ZstandardFrameAllowanceError extends ParseFailureError<"limit"> {
       limit: {
         name: facts.setting,
         maximum: facts.value,
-        required: facts.value + 1,
+        // Another frame was seen. Frames after it are not counted.
       },
     });
     this.name = "ZstandardFrameAllowanceError";

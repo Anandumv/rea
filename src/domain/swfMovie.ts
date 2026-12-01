@@ -56,14 +56,19 @@ const truncated = (
 
 const limit = (
   parameter: ArtifactReaderLimitParameter,
-  size: { readonly effective: number; readonly required: number },
+  size: { readonly effective: number; readonly required?: number },
   boundary: NonNullable<RegionDecodeFailure["boundary"]>,
   unit: "bytes" | "count" = "bytes",
 ) =>
   err({
     kind: "limit",
     message: "SWF reached its artifact admission.",
-    readerLimit: { parameter, ...size, unit },
+    readerLimit: {
+      parameter,
+      effective: size.effective,
+      ...(size.required === undefined ? {} : { required: size.required }),
+      unit,
+    },
     boundary,
   } as const);
 
@@ -194,12 +199,10 @@ class SwfTags {
             "SWF DefineBinaryData has a reserved or repeated character ID or a nonzero reserved field.",
           );
         if (this.binary.size === this.limits.binary_data_count)
+          // Tags after this one are not read, so the count is not a total.
           return limit(
             "artifact_limits.swf.binary_data_count",
-            {
-              effective: this.limits.binary_data_count,
-              required: this.binary.size + 1,
-            },
+            { effective: this.limits.binary_data_count },
             "capacity",
             "count",
           );
@@ -282,12 +285,10 @@ const readTags = (
   let offset = start;
   for (let index = 0; offset < body.length; index += 1) {
     if (index === limits.tag_count)
+      // The tag stream has no declared length, and tags after this one are unread.
       return limit(
         "artifact_limits.swf.tag_count",
-        {
-          effective: limits.tag_count,
-          required: index + 1,
-        },
+        { effective: limits.tag_count },
         "capacity",
         "count",
       );

@@ -13,6 +13,7 @@ import {
 
 import {
   inspectNugetNupkgInputSchema,
+  NUGET_NUPKG_BUDGETS,
   nugetNupkgSchema,
 } from "../domain/nuget/nupkg.js";
 import {
@@ -539,7 +540,13 @@ const largeRelsFixture = () =>
 it.each([
   { phase: "declared size", required: 4096, reads: 0, appended: [] },
   { phase: "decoder initialization", required: 4096, reads: 1, appended: [] },
-  { phase: "each decoder chunk", required: 1280, reads: 1, appended: [768] },
+  // A chunk that crosses the selected budget is not the member's total size.
+  {
+    phase: "each decoder chunk",
+    required: undefined,
+    reads: 1,
+    appended: [768],
+  },
 ])(
   "enforces the relationships metadata budget at $phase",
   async ({ phase, required, reads, appended }) => {
@@ -579,18 +586,31 @@ it.each([
         return true;
       });
     try {
-      await expect(
-        parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), {
+      const failure = await parseNugetNupkg(
+        bufferByteSource(bytes),
+        artifactOf(bytes),
+        {
           ...defaults,
           max_nuspec_bytes: 1024,
-        }),
-      ).rejects.toMatchObject({
+        },
+      ).catch((cause: unknown) => cause);
+      expect(failure).toMatchObject({
         constructor: ParseFailureError,
         failure: {
           kind: "limit",
-          limit: { name: "max_nuspec_bytes", maximum: 1024, required },
+          limit: {
+            name: "max_nuspec_bytes",
+            maximum: 1024,
+            ...(required === undefined ? {} : { required }),
+          },
         },
       });
+      if (
+        required === undefined &&
+        failure instanceof ParseFailureError &&
+        failure.failure.kind === "limit"
+      )
+        expect(failure.failure.limit).not.toHaveProperty("required");
       expect(memberReads).toBe(reads);
       expect(initialize.mock.calls.map(([size]) => size)).toEqual(appended);
       expect(sink.mock.calls.map(([chunk]) => chunk.byteLength)).toEqual(
@@ -603,6 +623,49 @@ it.each([
     }
   },
 );
+
+it("reports a streamed chunk that already exceeds the nuspec ceiling", async () => {
+  const ceiling = NUGET_NUPKG_BUDGETS.max_nuspec_bytes.maximum;
+  const bytes = await largeRelsFixture();
+  const original = ZipReader.prototype.getEntriesGenerator;
+  const enumeration = vi
+    .spyOn(ZipReader.prototype, "getEntriesGenerator")
+    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
+      for await (const entry of original.call(this, options)) {
+        if (!entry.directory && entry.filename === "_rels/.rels") {
+          entry.uncompressedSize = 1;
+          entry.getData = async (writer) => {
+            if (!(writer instanceof Uint8ArrayWriter))
+              throw new Error("Expected the bounded metadata writer");
+            await writer.writeUint8Array(new Uint8Array(ceiling + 1));
+            throw new Error("Expected the oversized chunk to be refused");
+          };
+        }
+        yield entry;
+      }
+      return true;
+    });
+  try {
+    const failure = await parseNugetNupkg(
+      bufferByteSource(bytes),
+      artifactOf(bytes),
+      { ...defaults, max_nuspec_bytes: ceiling },
+    ).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(ParseFailureError);
+    if (
+      !(failure instanceof ParseFailureError) ||
+      failure.failure.kind !== "limit"
+    )
+      throw new Error("expected a nuspec byte limit", { cause: failure });
+    expect(failure.failure.limit).toEqual({
+      name: "max_nuspec_bytes",
+      maximum: ceiling,
+      required: ceiling + 1,
+    });
+  } finally {
+    enumeration.mockRestore();
+  }
+});
 
 it.each([
   { mode: "External", selected: false, limitation: "is external" },

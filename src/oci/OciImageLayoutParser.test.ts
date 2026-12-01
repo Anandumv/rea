@@ -26,6 +26,7 @@ import {
 import { jsonByteLength } from "../domain/jsonSerialization.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { parseEvidence } from "../domain/evidence.js";
 import {
   AnalysisCleanupLease,
@@ -69,14 +70,19 @@ const inspectLayout = async (
 
 const expectDescriptorBytesLimit = async (root: string) => {
   const result = inspectLayout(root, { max_descriptor_bytes: 1024 });
-  await expect(result).rejects.toBeInstanceOf(ParseFailureError);
-  await expect(result).rejects.toMatchObject({
-    failure: {
+  await expect(result).rejects.toSatisfy((cause: unknown) => {
+    expect(cause).toBeInstanceOf(ParseFailureError);
+    if (!(cause instanceof ParseFailureError) || cause.failure.kind !== "limit")
+      return false;
+    expect(cause.failure).toMatchObject({
       kind: "limit",
       detail:
         "OCI image layout retained descriptor text exceeds the 1024-byte budget.",
       limit: { name: "max_descriptor_bytes", maximum: 1024 },
-    },
+    });
+    // Bytes retained before the stop are not the layout's total.
+    expect(cause.failure.limit).not.toHaveProperty("required");
+    return true;
   });
 };
 
@@ -2762,6 +2768,42 @@ it("keeps descriptors of shared layers off the directory-entry budget", async ()
   expect(report.coverage.entries_examined).toBeLessThan(200);
 });
 
+it("does not report the stopping entry count as the max_entries requirement", async () => {
+  const root = await createTestTempDirectory("rea-oci-entry-requirement-");
+  await writeOciImageLayoutFixture(root);
+  const refuseAt = async (maxEntries: number) => {
+    const reader = new DirectoryArtifactReader(root);
+    try {
+      await parseOciImageLayout(
+        reader,
+        inspectOciImageLayoutInputSchema.parse({
+          path: root,
+          max_entries: maxEntries,
+        }),
+      );
+      throw new Error("expected an entry-budget refusal");
+    } catch (cause: unknown) {
+      expect(cause).toBeInstanceOf(ParseFailureError);
+      if (
+        !(cause instanceof ParseFailureError) ||
+        cause.failure.kind !== "limit"
+      )
+        throw cause;
+      expect(cause.failure.limit).toEqual({
+        name: "max_entries",
+        maximum: maxEntries,
+      });
+      return cause.failure.limit;
+    } finally {
+      await reader.close();
+    }
+  };
+  const first = await refuseAt(1);
+  // The old report was one past the stop. That value still refuses.
+  const second = await refuseAt(first.maximum + 1);
+  expect(second).not.toHaveProperty("required");
+});
+
 it("refuses a layout past max_descriptors and names that allowance", async () => {
   const root = await createTestTempDirectory("rea-oci-descriptors-");
   await writeSharedLayerLayout(root, 5, 10);
@@ -2780,8 +2822,11 @@ it("refuses a layout past max_descriptors and names that allowance", async () =>
       if (!(cause instanceof OciImageLayoutRefusal)) return false;
       expect(cause.failure).toMatchObject({
         kind: "limit",
-        limit: { name: "max_descriptors", maximum: 20, required: 21 },
+        limit: { name: "max_descriptors", maximum: 20 },
       });
+      expect(cause.failure.kind).toBe("limit");
+      if (cause.failure.kind === "limit")
+        expect(cause.failure.limit).not.toHaveProperty("required");
       expect(cause.layoutObservation).toMatchObject({
         kind: "file-snapshot-hash",
         path: "oci-layout",
@@ -2790,6 +2835,30 @@ it("refuses a layout past max_descriptors and names that allowance", async () =>
     });
   } finally {
     await reader.close();
+  }
+  const raised = new DirectoryArtifactReader(root);
+  try {
+    await expect(
+      parseOciImageLayout(
+        raised,
+        inspectOciImageLayoutInputSchema.parse({
+          path: root,
+          max_descriptors: 21,
+        }),
+      ),
+    ).rejects.toSatisfy((cause: unknown) => {
+      expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
+      if (!(cause instanceof OciImageLayoutRefusal)) return false;
+      expect(cause.failure.kind).toBe("limit");
+      if (cause.failure.kind !== "limit") return false;
+      expect(cause.failure.limit).toEqual({
+        name: "max_descriptors",
+        maximum: 21,
+      });
+      return true;
+    });
+  } finally {
+    await raised.close();
   }
   const provider = new OciImageLayoutProvider();
   try {
@@ -2803,6 +2872,10 @@ it("refuses a layout past max_descriptors and names that allowance", async () =>
     if (result.ok) return;
     const primary = primaryAnalysisError(result.error);
     expect(JSON.stringify(primary)).toContain("max_descriptors");
+    expect(primary).toBeInstanceOf(AnalysisResourceConstraintError);
+    if (!(primary instanceof AnalysisResourceConstraintError)) return;
+    expect(primary.limit).not.toHaveProperty("required_value");
+    expect(primary.reportedLimits).not.toHaveProperty("required");
     expect(primary.partialObservation).toMatchObject({
       kind: "file-snapshot-hash",
       path: "oci-layout",

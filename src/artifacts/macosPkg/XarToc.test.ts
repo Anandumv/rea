@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import {
+  MACOS_PKG_MAX_TOC_FILES,
   MACOS_PKG_MAX_TOC_PATH_BYTES,
   MACOS_PKG_MAX_TOC_XML_NODES,
 } from "../../domain/macosPkgFormat.js";
@@ -9,6 +10,28 @@ import { parseXarTocXml } from "./XarToc.js";
 
 const toc = (body: string): Buffer =>
   Buffer.from(`<?xml version="1.0"?><xar><toc>${body}</toc></xar>`);
+
+it("does not report the stopping XAR file count as a requirement", () => {
+  const files = Array.from(
+    { length: MACOS_PKG_MAX_TOC_FILES + 2 },
+    (_, index) =>
+      `<file id="${String(index)}"><name>f${String(index)}</name><type>file</type></file>`,
+  ).join("");
+  const parsed = parseXarTocXml(toc(files));
+  expect(parsed.ok).toBe(false);
+  if (parsed.ok) return;
+  expect(parsed.error.failure).toMatchObject({
+    kind: "limit",
+    detail: `XAR TOC lists more than ${String(MACOS_PKG_MAX_TOC_FILES)} files; the document does not declare a file total`,
+    limit: {
+      name: "macos_pkg_toc_files",
+      maximum: MACOS_PKG_MAX_TOC_FILES,
+    },
+  });
+  expect(parsed.error.failure.kind).toBe("limit");
+  if (parsed.error.failure.kind === "limit")
+    expect(parsed.error.failure.limit).not.toHaveProperty("required");
+});
 
 it("parses a TOC file record", () => {
   const parsed = parseXarTocXml(
