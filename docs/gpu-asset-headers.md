@@ -56,7 +56,9 @@ Detection reads the bytes, so the file name does not matter:
 disagreement is reported as a fact, not a refusal:
 
 - A truncated DDS keeps its partial `payload.bin` and reports
-  `payload_bytes` next to `expected_payload_bytes`.
+  `payload_bytes` next to `expected_payload_bytes`. A texture with positive
+  width and height and no payload bytes is `truncated` even when
+  `expected_payload_bytes` is null, and no `payload.bin` region is listed.
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.

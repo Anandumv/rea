@@ -133,6 +133,105 @@ describe("DDS headers", () => {
     });
   });
 
+  it("reports an empty payload as truncated when the DDS size is not derived", async () => {
+    // DXGI format 62 is R8_UINT. This reader does not size it, so a 256x256
+    // one-mip image keeps expected_payload_bytes null. The header still
+    // declares a nonempty texture, and zero payload bytes are truncated.
+    const header = ddsBc7Fixture(0);
+    header.writeUInt32LE(0x100f, 8);
+    header.writeUInt32LE(256, 12);
+    header.writeUInt32LE(256, 16);
+    header.writeUInt32LE(256, 20);
+    header.writeUInt32LE(1, 24);
+    header.writeUInt32LE(1, 28);
+    header.writeUInt32LE(62, 128);
+    header.writeUInt32LE(3, 132);
+    header.writeUInt32LE(0, 136);
+    header.writeUInt32LE(1, 140);
+
+    const empty = await read("dds", header);
+    expect(empty.metadata).toMatchObject({
+      height: 256,
+      width: 256,
+      mip_map_count: 1,
+      four_cc: "DX10",
+      dx10: {
+        dxgi_format: 62,
+        dxgi_format_name: null,
+        resource_dimension: 3,
+        array_size: 1,
+      },
+      payload_offset: 148,
+      payload_bytes: 0,
+      expected_payload_bytes: null,
+      extent_check: "truncated",
+    });
+    expect(empty.entries).toEqual([]);
+    expect(empty.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "DDS payload holds 0 byte(s) but the header declares a nonempty texture; the file is truncated.",
+          "The DDS payload size was not derived for this pixel format.",
+        ],
+      },
+    ]);
+
+    const intact = await read(
+      "dds",
+      Buffer.concat([Buffer.from(header), Buffer.alloc(65_536)]),
+    );
+    expect(intact.metadata).toMatchObject({
+      payload_bytes: 65_536,
+      expected_payload_bytes: null,
+      extent_check: "consistent",
+    });
+    expect(intact.coverage).toEqual([
+      {
+        status: "complete",
+        limitations: [
+          "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
+        ],
+      },
+    ]);
+    expect(intact.entries).toEqual([
+      expect.objectContaining({
+        path: "payload.bin",
+        byteOffset: 148,
+        declaredSize: 65_536,
+      }),
+    ]);
+
+    const rgba = Buffer.from(header);
+    rgba.writeUInt32LE(28, 128);
+    rgba.writeUInt32LE(1024, 20);
+    const rgbaEmpty = await read("dds", rgba);
+    expect(rgbaEmpty.metadata).toMatchObject({
+      dx10: { dxgi_format: 28, dxgi_format_name: "R8G8B8A8_UNORM" },
+      payload_bytes: 0,
+      expected_payload_bytes: 262_144,
+      extent_check: "truncated",
+    });
+    expect(rgbaEmpty.coverage[0]).toEqual({
+      status: "unknown",
+      limitations: [
+        "DDS payload holds 0 byte(s) but its declared dimensions, mips and format need 262144; the file is truncated.",
+      ],
+    });
+
+    const degenerate = Buffer.from(header);
+    degenerate.writeUInt32LE(0, 12);
+    degenerate.writeUInt32LE(0, 16);
+    const blank = await read("dds", degenerate);
+    expect(blank.metadata).toMatchObject({
+      height: 0,
+      width: 0,
+      payload_bytes: 0,
+      expected_payload_bytes: null,
+      extent_check: "consistent",
+    });
+  });
+
   it("refuses a pixel-format block of the wrong size as malformed DDS", async () => {
     const bytes = ddsBc7Fixture();
     bytes.writeUInt32LE(31, 76);
@@ -216,6 +315,25 @@ describe("declared-extent edge cases", () => {
     ]);
   });
 
+  it("reports an empty padded DDS payload as truncated without a derived size", async () => {
+    const result = await read("dds", rgbDds(4).subarray(0, 128));
+    expect(result.metadata).toMatchObject({
+      width: 1,
+      height: 2,
+      payload_bytes: 0,
+      expected_payload_bytes: null,
+      extent_check: "truncated",
+    });
+    expect(result.entries).toEqual([]);
+    expect(result.coverage[0]).toEqual({
+      status: "unknown",
+      limitations: [
+        "DDS payload holds 0 byte(s) but the header declares a nonempty texture; the file is truncated.",
+        "The DDS rows are padded to a declared pitch; the payload size was not derived.",
+      ],
+    });
+  });
+
   it("derives an unpadded DDS row size from its bit count", async () => {
     const result = await read("dds", rgbDds(3));
     expect(result.metadata).toMatchObject({
@@ -230,6 +348,24 @@ describe("declared-extent edge cases", () => {
     expect(result.metadata).toMatchObject({
       mip_map_count: 40,
       expected_payload_bytes: null,
+      extent_check: "consistent",
+    });
+  });
+
+  it("reports an empty payload as truncated when the mip count is not sized", async () => {
+    const result = await read("dds", rgbDds(3, 40).subarray(0, 128));
+    expect(result.metadata).toMatchObject({
+      mip_map_count: 40,
+      payload_bytes: 0,
+      expected_payload_bytes: null,
+      extent_check: "truncated",
+    });
+    expect(result.coverage[0]).toEqual({
+      status: "unknown",
+      limitations: [
+        "DDS payload holds 0 byte(s) but the header declares a nonempty texture; the file is truncated.",
+        "The DDS header declares 40 mip levels, more than 32; the payload size was not derived.",
+      ],
     });
   });
 
